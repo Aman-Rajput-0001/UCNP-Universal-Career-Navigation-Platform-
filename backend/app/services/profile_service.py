@@ -1,11 +1,12 @@
 import uuid
 from typing import Optional
-from sqlalchemy.orm import Session
-from app.models.profile import StudentProfileModel
+from app.database import Session
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from app.schemas.profile import StudentProfileCreate, StudentProfileResponse
 
 
-def to_response_dto(model: StudentProfileModel) -> StudentProfileResponse:
+def to_response_dto(model: SimpleNamespace) -> StudentProfileResponse:
     return StudentProfileResponse(
         id=model.id,
         education=model.education,
@@ -25,7 +26,7 @@ def to_response_dto(model: StudentProfileModel) -> StudentProfileResponse:
 
 
 def save_student_profile(db: Session, profile_in: StudentProfileCreate) -> StudentProfileResponse:
-    db_profile = StudentProfileModel(
+    db_profile = SimpleNamespace(
         id=str(uuid.uuid4()),
         education=profile_in.education.strip(),
         degree=(profile_in.degree or "").strip(),
@@ -39,18 +40,15 @@ def save_student_profile(db: Session, profile_in: StudentProfileCreate) -> Stude
         available_time=(profile_in.availableTime or "").strip(),
     )
 
-    try:
-        db.add(db_profile)
-        db.commit()
-        db.refresh(db_profile)
-        return to_response_dto(db_profile)
-    except Exception as e:
-        db.rollback()
-        raise e
+    now=datetime.now(timezone.utc).isoformat()
+    db_profile.created_at=now
+    db_profile.updated_at=now
+    db.put('Profile',db_profile.id,vars(db_profile))
+    return to_response_dto(db_profile)
 
 
 def get_student_profile_by_id(db: Session, profile_id: str) -> Optional[StudentProfileResponse]:
-    model = db.query(StudentProfileModel).filter(StudentProfileModel.id == profile_id).first()
+    model = db.profile(profile_id)
     if not model:
         return None
     return to_response_dto(model)

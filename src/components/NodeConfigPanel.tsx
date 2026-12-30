@@ -1,3 +1,4 @@
+import { CareerTools, Listings } from './CareerTools'
 import { useState, type ChangeEvent } from 'react'
 import type { Node } from '@xyflow/react'
 import type {
@@ -41,19 +42,14 @@ import {
 import { getStatusColorConfig } from '../nodes/nodeConfig'
 import { ContextualAIAssistant } from './ContextualAIAssistant'
 import { MockInterviewModal } from './MockInterviewModal'
-import type { Edge } from '@xyflow/react'
+import type { ReactNode } from 'react'
 
 interface NodeConfigPanelProps {
+  descendants: Node<WorkflowNodeData>[]
   selectedNode: Node<WorkflowNodeData> | null
   nodes: Node<WorkflowNodeData>[]
   onUpdateNodeData: (nodeId: string, updatedData: Partial<WorkflowNodeData>) => void
-  onAddRoadmapNodesAndEdges?: (newNodes: Node<WorkflowNodeData>[], newEdges: Edge[]) => void
-  onReplanRoadmapSteps?: (
-    roadmapNodeId: string,
-    completedStepIds: string[],
-    newRemainingNodes: Node<WorkflowNodeData>[],
-    newEdges: Edge[]
-  ) => void
+  connections: ReactNode
   onDeleteNode?: (nodeId: string) => void
   onClose: () => void
 }
@@ -122,9 +118,9 @@ function getEligibilityBadge(level: string) {
 export function NodeConfigPanel({
   selectedNode,
   nodes,
+  descendants,
   onUpdateNodeData,
-  onAddRoadmapNodesAndEdges,
-  onReplanRoadmapSteps,
+  connections,
   onDeleteNode,
   onClose,
 }: NodeConfigPanelProps) {
@@ -200,9 +196,11 @@ export function NodeConfigPanel({
   const activeSkillGapData = (activeSkillGapNode?.data as SkillGapAnalysisNodeData)?.skillGapResult
 
   const handleFieldChange = (field: keyof StudentProfileNodeData, value: string) => {
+    if (field==='careerGoal' && descendants.some(n=>n.type==='aiRoadmapNode' && (n.data.completedStepIds as string[])?.length)
+      && !confirm('Changing your target resets this branch and its completed roadmap. Continue?')) return
     setSubmissionFeedback(null)
     onUpdateNodeData(selectedNode.id, {
-      [field]: value,
+      [field]: value, profileId:undefined, status:"idle", statusMessage:"Save profile changes",
     })
   }
 
@@ -271,7 +269,7 @@ export function NodeConfigPanel({
 
       setSubmissionFeedback({
         type: 'success',
-        message: `Profile validated & saved to PostgreSQL! (ID: ${normalized.id.slice(0, 8)}...)`,
+        message: `Profile saved. Run Discovery to refresh recommendations. (ID: ${normalized.id.slice(0, 8)}...)`,
       })
     } else {
       onUpdateNodeData(selectedNode.id, {
@@ -286,6 +284,10 @@ export function NodeConfigPanel({
   }
 
   const handleRunCareerDiscovery = async () => {
+    if (!profileNode || !activeProfileData.educationLevel) {
+      setSubmissionFeedback({type:'error', message:'Connect a Student Profile with an education level to continue.'})
+      return
+    }
     const education = activeProfileData.educationLevel || 'Universal (Skill-first)'
     const skillsList = activeProfileData.skills
       ? activeProfileData.skills.split(',').map((s) => s.trim()).filter(Boolean)
@@ -345,12 +347,14 @@ export function NodeConfigPanel({
 
       // Helper to find and hydrate node by type
       const updateNodeIfExists = (type: string, dataPatch: Partial<WorkflowNodeData>) => {
-        const target = nodes.find((n) => n.type === type)
-        if (target) {
-          onUpdateNodeData(target.id, dataPatch)
+        for (const target of descendants.filter(n=>n.type===type)) {
+          if (type === 'aiRoadmapNode' && target.data.roadmapResult &&
+              target.data.targetCareer === targetCareerName && (target.data.completedStepIds as string[])?.length) continue
+          onUpdateNodeData(target.id, type==='aiRoadmapNode'?{...dataPatch,progressKey:crypto.randomUUID()}:dataPatch)
         }
       }
 
+      updateNodeIfExists('marketTrendsNode',{careerFocus:targetCareerName, targetCareer:targetCareerName, trendsData:undefined, status:'idle'})
       // 2. Hydrate Eligibility Checker Node
       updateNodeIfExists('eligibilityCheckerNode', {
         status: 'success',
@@ -387,7 +391,7 @@ export function NodeConfigPanel({
       // 4. Hydrate Career Goal Node
       updateNodeIfExists('careerGoalNode', {
         status: 'success',
-        statusMessage: 'Goal Formulated',
+        targetCareer: targetCareerName, statusMessage: 'Goal Formulated',
         title: 'Career Goal',
         summaryItems: [
           { label: 'Target Role', value: targetCareerName },
@@ -397,30 +401,31 @@ export function NodeConfigPanel({
 
       // 5. Hydrate AI Roadmap Node
       updateNodeIfExists('aiRoadmapNode', {
+        completedStepIds: [], progressData: undefined, progressPercentage:0,
         status: 'success',
         statusMessage: `${fullAnalysis.roadmap.length} Milestones Ready`,
         targetCareer: targetCareerName,
         generatedAt: timestamp,
         roadmapResult: {
           career_name: targetCareerName,
-          total_estimated_duration: '6-9 Months',
+          total_estimated_duration: activeProfileData.availableTime || 'Flexible pace',
           summary: `Transition path for ${targetCareerName} aligned with stated capabilities.`,
           steps: fullAnalysis.roadmap.map((m, idx) => ({
             id: `step-${idx + 1}`,
             title: m,
             type: idx === 0 ? 'learning' : idx === 1 ? 'project' : idx === 2 ? 'certification' : idx === 3 ? 'internship' : 'job',
-            description: `Key focus: ${m}`,
+            description: fullAnalysis.learning_steps[idx]?.description || m,
             prerequisites: idx > 0 ? [`step-${idx}`] : [],
             skills: fullAnalysis.skill_gap.missing_skills.slice(idx * 2, (idx + 1) * 2),
-            estimated_duration: '4-6 Weeks',
+            estimated_duration: fullAnalysis.learning_steps[idx]?.duration || 'Flexible',
             projects: fullAnalysis.projects[idx] ? [fullAnalysis.projects[idx].title] : [],
-            resources: ['Official Documentation', 'Open-source code repositories'],
-            completion_criteria: `Milestone verified via portfolio deliverable or practice drill`,
+            resources: fullAnalysis.learning_steps[idx]?.learning_resources || [],
+            completion_criteria: fullAnalysis.learning_steps[idx]?.practice_drill || 'Share the completed work for review.',
           })),
         },
         summaryItems: [
           { label: 'Phases', value: `${fullAnalysis.roadmap.length} Milestones` },
-          { label: 'Duration', value: '6-9 Months' },
+          { label: 'Study time', value: activeProfileData.availableTime || 'Flexible' },
         ],
       })
 
@@ -468,7 +473,7 @@ export function NodeConfigPanel({
       // 8. Hydrate Certification Node
       updateNodeIfExists('certificationNode', {
         status: 'success',
-        statusMessage: `${fullAnalysis.certifications.length} Certifications`,
+        credentialsList: fullAnalysis.certifications, targetCareer: targetCareerName, statusMessage: `${fullAnalysis.certifications.length} Certifications`,
         summaryItems: [
           { label: 'Top Credential', value: fullAnalysis.certifications[0]?.name || 'AWS / Industry Credential' },
           { label: 'Issuer', value: fullAnalysis.certifications[0]?.issuer || 'Standard Body' },
@@ -484,14 +489,14 @@ export function NodeConfigPanel({
         internshipData: {
           id: 'intern-1',
           title: fullAnalysis.internship_path.target_roles[0] || `Junior ${targetCareerName} Intern`,
-          organization_type: 'Growth-Stage Tech Startup / Scaleup',
+          organization_type: 'See matching employers above',
           duration: fullAnalysis.internship_path.timing_window,
-          stipend_range: '$500 - $1,500 / month (or equivalent benchmark)',
-          location_type: 'Remote / Hybrid',
+          stipend_range: 'Check the employer listing',
+          location_type: 'See individual listings',
           required_skills: fullAnalysis.skill_gap.matched_skills.concat(fullAnalysis.skill_gap.missing_skills.slice(0, 2)),
           learning_outcomes: fullAnalysis.internship_path.prerequisites,
           conversion_potential: fullAnalysis.internship_path.conversion_strategy,
-          is_demo_blueprint: false,
+          is_demo_blueprint: true,
         },
         summaryItems: [
           { label: 'Role', value: fullAnalysis.internship_path.target_roles[0] || 'Junior Intern' },
@@ -502,7 +507,7 @@ export function NodeConfigPanel({
       // 10. Hydrate Resume Node
       updateNodeIfExists('resumeNode', {
         status: 'success',
-        statusMessage: 'ATS Optimized',
+        statusMessage: 'Draft guidance ready', guidance: fullAnalysis.resume_guidance, targetCareer: targetCareerName,
         summaryItems: [
           { label: 'Headline', value: fullAnalysis.resume_guidance.headline },
           { label: 'Keywords', value: `${fullAnalysis.resume_guidance.top_keywords.length} ATS terms` },
@@ -541,8 +546,12 @@ export function NodeConfigPanel({
             context_or_tip: 'Be ready to defend architecture and trade-offs.',
             difficulty: 'Medium',
           })),
-          career_specific_questions: [],
-          total_questions_count: fullAnalysis.interview_preparation.technical_questions.length + fullAnalysis.interview_preparation.behavioral_questions.length,
+          career_specific_questions: [
+            {id:'role-1',category:'career_specific',difficulty:'Medium',question:'Which outcome would you prioritize in your first month as a '+targetCareerName+'?', context_or_tip:'Define one measurable outcome and how you would validate it.'},
+            {id:'role-2',category:'career_specific',difficulty:'Medium',question:'How would you apply '+(fullAnalysis.skill_gap.missing_skills[0] || 'your strongest skill')+' as a '+targetCareerName+'?',context_or_tip:'Use a specific work example.'},
+            {id:'role-3',category:'career_specific',difficulty:'Medium',question:'Which project best demonstrates your readiness for '+targetCareerName+'?',context_or_tip:'Describe your own contribution.'}
+          ],
+          total_questions_count: 3 + fullAnalysis.interview_preparation.project_deep_dive_topics.length + fullAnalysis.interview_preparation.technical_questions.length + fullAnalysis.interview_preparation.behavioral_questions.length,
           summary: `Mock interview bank tailored to ${targetCareerName}`,
         },
         summaryItems: [
@@ -562,11 +571,11 @@ export function NodeConfigPanel({
           id: 'job-1',
           title: primaryJob?.job_title || `Associate ${targetCareerName}`,
           experience_level: '0-2 Years (Fresher / Transition)',
-          typical_salary_range: primaryJob?.salary_range || '$60,000 - $85,000',
+          typical_salary_range: primaryJob?.salary_range || 'Check the employer listing',
           key_responsibilities: primaryJob?.typical_responsibilities || ['Develop features', 'Write unit tests'],
           minimum_qualifications: primaryCareer?.qualification_requirements || 'Degree or verified coding portfolio',
           interview_focus_areas: fullAnalysis.skill_gap.missing_skills.slice(0, 3),
-          is_demo_blueprint: false,
+          is_demo_blueprint: true,
         },
         summaryItems: [
           { label: 'Target', value: primaryJob?.job_title || 'Associate Role' },
@@ -601,7 +610,7 @@ export function NodeConfigPanel({
 
       setSubmissionFeedback({
         type: 'success',
-        message: `Career discovery & complete 12-stage workflow synchronized for ${targetCareerName}!`,
+        message: `Connected recommendations updated for ${targetCareerName}!`,
       })
     } else {
       onUpdateNodeData(selectedNode.id, {
@@ -626,6 +635,10 @@ export function NodeConfigPanel({
       return
     }
 
+    if (!profileNode || !activeProfileData.educationLevel) {
+      setSubmissionFeedback({type:'error', message:'Connect a Student Profile with an education level to continue.'})
+      return
+    }
     const education = activeProfileData.educationLevel || 'Universal (Skill-first)'
     const skillsList = activeProfileData.skills
       ? activeProfileData.skills.split(',').map((s) => s.trim()).filter(Boolean)
@@ -759,6 +772,7 @@ export function NodeConfigPanel({
   }
 
   const handleGenerateRoadmap = async (targetCareerName: string) => {
+    if (roadmapData.completedStepIds?.length && !confirm('Create a new plan and reset completed steps? Choose Replan instead to keep completed work.')) return
     // 1. Resolve career name
     const careerToTest =
       targetCareerName ||
@@ -776,6 +790,10 @@ export function NodeConfigPanel({
       return
     }
 
+    if (!profileNode || !activeProfileData.educationLevel) {
+      setSubmissionFeedback({type:'error', message:'Connect a Student Profile with an education level to continue.'})
+      return
+    }
     const education = activeProfileData.educationLevel || 'Universal (Skill-first)'
     const userSkills = activeProfileData.skills
       ? activeProfileData.skills.split(',').map((s) => s.trim()).filter(Boolean)
@@ -823,6 +841,7 @@ export function NodeConfigPanel({
         statusMessage: `${res.steps.length} Steps Ready`,
         targetCareer: careerToTest.trim(),
         roadmapResult: res,
+        progressKey: crypto.randomUUID(), completedStepIds: [], progressData: undefined, progressPercentage:0,
         generatedAt: getFormattedTimestamp(),
         summaryItems: [
           { label: 'Target', value: careerToTest.trim() },
@@ -832,73 +851,6 @@ export function NodeConfigPanel({
       })
 
       // If callback provided, render roadmap steps as connected workflow nodes on canvas!
-      if (onAddRoadmapNodesAndEdges && res.steps.length > 0) {
-        const rootPos = selectedNode.position || { x: 300, y: 300 }
-        const stepNodes: Node<WorkflowNodeData>[] = []
-        const stepEdges: Edge[] = []
-
-        // Lay out roadmap steps horizontally with clean ergonomic n8n-style node spacing
-        const stepSpacingX = 360
-        const startX = rootPos.x + 380
-        const startY = rootPos.y
-
-        res.steps.forEach((step, index) => {
-          const stepNodeId = `step-node-${selectedNode.id}-${step.id}`
-          const x = startX + index * stepSpacingX
-          const y = startY + (index % 2 === 1 ? 30 : -10)
-
-          const nodeData: RoadmapStepNodeData = {
-            title: step.title,
-            description: step.description,
-            category: 'roadmap',
-            icon: '📍',
-            status: 'idle',
-            stepId: step.id,
-            stepType: step.type,
-            estimatedDuration: step.estimated_duration,
-            skills: step.skills,
-            projects: step.projects,
-            resources: step.resources,
-            completionCriteria: step.completion_criteria,
-            prerequisites: step.prerequisites,
-            summaryItems: [
-              { label: 'Type', value: step.type },
-              { label: 'Duration', value: step.estimated_duration },
-            ],
-          }
-
-          stepNodes.push({
-            id: stepNodeId,
-            type: 'roadmapStepNode',
-            position: { x, y },
-            data: nodeData,
-          })
-
-          // Edge from Roadmap Root node to first step
-          if (index === 0) {
-            stepEdges.push({
-              id: `edge-${selectedNode.id}-${stepNodeId}`,
-              source: selectedNode.id,
-              target: stepNodeId,
-              animated: true,
-              style: { stroke: '#38bdf8', strokeWidth: 2 },
-            })
-          } else {
-            // Edge from previous step node to current step node
-            const prevStepNodeId = `step-node-${selectedNode.id}-${res.steps[index - 1].id}`
-            stepEdges.push({
-              id: `edge-${prevStepNodeId}-${stepNodeId}`,
-              source: prevStepNodeId,
-              target: stepNodeId,
-              animated: true,
-              style: { stroke: '#38bdf8', strokeWidth: 2 },
-            })
-          }
-        })
-
-        onAddRoadmapNodesAndEdges(stepNodes, stepEdges)
-      }
-
       setSubmissionFeedback({
         type: 'success',
         message: `Personalized roadmap generated with ${res.steps.length} connected milestone nodes!`,
@@ -915,26 +867,26 @@ export function NodeConfigPanel({
     }
   }
 
-  const handleToggleStepComplete = (stepId: string) => {
-    const currentCompleted = roadmapData.completedStepIds || []
-    const isCompleted = currentCompleted.includes(stepId)
-    const nextCompleted = isCompleted
-      ? currentCompleted.filter((id) => id !== stepId)
-      : [...currentCompleted, stepId]
-
-    onUpdateNodeData(selectedNode.id, {
-      completedStepIds: nextCompleted,
-    })
-
-    // Also update matching step node status on the canvas if present
-    const stepNodeId = `step-node-${selectedNode.id}-${stepId}`
-    const matchingStepNode = nodes.find((n) => n.id === stepNodeId)
-    if (matchingStepNode) {
-      onUpdateNodeData(stepNodeId, {
-        status: isCompleted ? 'idle' : 'success',
-        statusMessage: isCompleted ? undefined : 'Completed',
-      })
+  const persistStep = async (stepId:string, status:StepProgressStatus) => {
+    const parent = nodes.find(n=>n.type==='aiRoadmapNode')
+    const data = parent?.data as AIRoadmapNodeData
+    if (!parent || !data.roadmapResult || isSubmitting) return
+    const progressKey = String(data.progressKey || crypto.randomUUID())
+    setIsSubmitting(true)
+    const res = await updateRoadmapProgressApi({roadmap_id:progressKey,career_name:data.targetCareer || '',
+      step_id:stepId,status,all_step_ids:data.roadmapResult.steps.map(step=>step.id)})
+    setIsSubmitting(false)
+    if (!res.data || !res.success) {
+      setSubmissionFeedback({type:'error',message:res.error || 'Could not save progress. Retry.'})
+      return
     }
+    const completedStepIds = Object.entries(res.data.step_statuses).filter(([,v])=>v==='completed').map(([id])=>id)
+    onUpdateNodeData(parent.id,{progressKey,completedStepIds,progressPercentage:res.data.progress_percentage,progressData:res.data})
+    onUpdateNodeData('step-node-'+parent.id+'-'+stepId,{
+      progressStatus:status, status:status==='completed'?'success':status==='in_progress'?'running':'idle',
+      statusMessage:status==='completed'?'Completed':status==='in_progress'?'In progress':'Not started'
+    })
+    setSubmissionFeedback({type:'success',message:'Progress saved · '+res.data.progress_percentage+'%'})
   }
 
   const handleReplanRoadmap = async () => {
@@ -1016,77 +968,9 @@ export function NodeConfigPanel({
           steps: res.all_steps,
         },
         replanSummary: res.summary,
+        completedStepIds: res.completed_steps.map(step=>step.id),
+        progressPercentage: res.all_steps.length ? Math.round(100 * res.completed_steps.length / res.all_steps.length) : 0,
       })
-
-      // Update remaining step nodes and edges on the canvas
-      if (onReplanRoadmapSteps) {
-        const rootPos = selectedNode.position || { x: 300, y: 300 }
-        const startX = rootPos.x + 360 + currentCompleted.length * 360
-        const startY = rootPos.y
-        const stepSpacingX = 360
-
-        const newRemainingNodes: Node<WorkflowNodeData>[] = []
-        const newEdges: Edge[] = []
-
-        res.remaining_steps.forEach((step, index) => {
-          const stepNodeId = `step-node-${selectedNode.id}-${step.id}`
-          const x = startX + index * stepSpacingX
-          const y = startY + (index % 2 === 1 ? 40 : -20)
-
-          const nodeData: RoadmapStepNodeData = {
-            title: step.title,
-            description: step.description,
-            category: 'roadmap',
-            icon: '📍',
-            status: 'idle',
-            stepId: step.id,
-            stepType: step.type,
-            estimatedDuration: step.estimated_duration,
-            skills: step.skills,
-            projects: step.projects,
-            resources: step.resources,
-            completionCriteria: step.completion_criteria,
-            prerequisites: step.prerequisites,
-            summaryItems: [
-              { label: 'Type', value: step.type },
-              { label: 'Duration', value: step.estimated_duration },
-            ],
-          }
-
-          newRemainingNodes.push({
-            id: stepNodeId,
-            type: 'roadmapStepNode',
-            position: { x, y },
-            data: nodeData,
-          })
-
-          if (index === 0) {
-            // Connect to either last completed step or the roadmap root
-            const sourceId = currentCompleted.length > 0
-              ? `step-node-${selectedNode.id}-${currentCompleted[currentCompleted.length - 1]}`
-              : selectedNode.id
-
-            newEdges.push({
-              id: `edge-${sourceId}-${stepNodeId}`,
-              source: sourceId,
-              target: stepNodeId,
-              animated: true,
-              style: { stroke: '#fbbf24', strokeWidth: 2 },
-            })
-          } else {
-            const prevStepNodeId = `step-node-${selectedNode.id}-${res.remaining_steps[index - 1].id}`
-            newEdges.push({
-              id: `edge-${prevStepNodeId}-${stepNodeId}`,
-              source: prevStepNodeId,
-              target: stepNodeId,
-              animated: true,
-              style: { stroke: '#38bdf8', strokeWidth: 2 },
-            })
-          }
-        })
-
-        onReplanRoadmapSteps(selectedNode.id, currentCompleted, newRemainingNodes, newEdges)
-      }
 
       setSubmissionFeedback({
         type: 'success',
@@ -1541,6 +1425,9 @@ export function NodeConfigPanel({
           padding: '16px',
         }}
       >
+        {connections}
+        {(isJob || isInternship || isMarketTrends) && <Listings key={selectedNode.id} node={selectedNode} role={String(selectedNode.data.targetCareer || selectedNode.data.careerFocus || activeProfileData.careerGoal || '')} update={onUpdateNodeData} />}
+        {!profileNode && !isStudentProfile && <p className="notice">Connect a Student Profile to personalize this branch.</p>}
         {/* Contextual AI Assistant grounded in workflow context */}
         <ContextualAIAssistant selectedNode={selectedNode} nodes={nodes} />
 
@@ -2481,7 +2368,7 @@ export function NodeConfigPanel({
                             <input
                               type="checkbox"
                               checked={isCompleted}
-                              onChange={() => handleToggleStepComplete(st.id)}
+                              disabled={isSubmitting} onChange={() => persistStep(st.id, roadmapData.completedStepIds?.includes(st.id)?'not_started':'completed')}
                               style={{ cursor: 'pointer', accentColor: '#10b981' }}
                             />
                             <span
@@ -2758,73 +2645,7 @@ export function NodeConfigPanel({
                         key={st}
                         type="button"
                         disabled={isSubmitting}
-                        onClick={async () => {
-                          const newProgressStatus = st
-                          const nodeExecStatus =
-                            st === 'completed'
-                              ? 'success'
-                              : st === 'in_progress'
-                              ? 'running'
-                              : 'idle'
-
-                          // Identify parent roadmap ID & all steps
-                          const parentRoadmapNode = nodes.find((n) => n.type === 'aiRoadmapNode')
-                          const roadmapId =
-                            stepData.roadmapId ||
-                            parentRoadmapNode?.id ||
-                            `roadmap-${activeProfileData.careerGoal || 'default'}`
-                          const targetCareer =
-                            (parentRoadmapNode?.data as AIRoadmapNodeData)?.targetCareer ||
-                            activeProfileData.careerGoal ||
-                            ''
-
-                          // Find all roadmap step IDs in current workflow
-                          const allStepNodes = nodes.filter((n) => n.type === 'roadmapStepNode')
-                          const allStepIds = allStepNodes.map(
-                            (n) => (n.data as RoadmapStepNodeData).stepId || n.id
-                          )
-
-                          // Optimistically update current step node
-                          onUpdateNodeData(selectedNode.id, {
-                            progressStatus: newProgressStatus,
-                            status: nodeExecStatus,
-                            statusMessage:
-                              newProgressStatus === 'completed'
-                                ? 'Completed'
-                                : newProgressStatus === 'in_progress'
-                                ? 'In Progress'
-                                : 'Not Started',
-                          })
-
-                          // Persist via POST /api/progress
-                          setIsSubmitting(true)
-                          const res = await updateRoadmapProgressApi({
-                            roadmap_id: roadmapId,
-                            career_name: targetCareer,
-                            step_id: stepData.stepId || selectedNode.id,
-                            status: newProgressStatus,
-                            all_step_ids: allStepIds.length > 0 ? allStepIds : undefined,
-                          })
-                          setIsSubmitting(false)
-
-                          if (res.success && res.data && parentRoadmapNode) {
-                            // Update parent AI Roadmap node with progress percentage and data
-                            const updatedCompletedIds = Object.entries(res.data.step_statuses)
-                              .filter(([, s]) => s === 'completed')
-                              .map(([id]) => id)
-
-                            onUpdateNodeData(parentRoadmapNode.id, {
-                              progressPercentage: res.data.progress_percentage,
-                              progressData: res.data,
-                              completedStepIds: updatedCompletedIds,
-                            })
-
-                            setSubmissionFeedback({
-                              type: 'success',
-                              message: `Progress updated: ${res.data.progress_percentage}% completed (${res.data.completed_steps_count}/${res.data.total_steps})`,
-                            })
-                          }
-                        }}
+                        onClick={()=>persistStep(stepData.stepId || selectedNode.id, st)}
                         style={{
                           padding: '6px 4px',
                           fontSize: '11px',
@@ -4630,6 +4451,7 @@ export function NodeConfigPanel({
 
             {/* Live Mock Modal rendered for this interview node */}
             <MockInterviewModal
+              lastSession={String(interviewData.lastMockSessionId||'')}
               isOpen={isLiveMockOpen}
               onClose={() => setIsLiveMockOpen(false)}
               targetCareer={
@@ -4653,7 +4475,7 @@ export function NodeConfigPanel({
                 onUpdateNodeData(selectedNode.id, {
                   lastMockSessionId: completedSession.session_id,
                   status: 'success',
-                  statusMessage: `Mock Score: ${completedSession.final_feedback?.overall_score || 8}/10`,
+                  statusMessage: `Mock Score: ${completedSession.final_feedback?.overall_score ?? '—'}/10`,
                 })
               }}
             />
@@ -5056,7 +4878,8 @@ export function NodeConfigPanel({
         )}
 
         {/* 15. Generic / Custom Fallback Nodes */}
-        {!isStudentProfile &&
+        <CareerTools node={selectedNode} inputs={nodes} update={onUpdateNodeData}/>
+        {!isStudentProfile && !['careerGoalNode','resumeNode','certificationNode'].includes(selectedNode.type || '') &&
           !isCareerDiscovery &&
           !isEligibilityChecker &&
           !isSkillGapAnalysis &&

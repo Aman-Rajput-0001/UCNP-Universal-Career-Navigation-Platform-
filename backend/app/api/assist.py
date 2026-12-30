@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from app.database import Session
 from app.database import get_db
 from app.schemas.assist import ContextualAssistRequest, ContextualAssistResponse
 from app.services.assist_service import AssistService
 
-router = APIRouter()
+from app.agents.provider_status import ProviderRoute
+
+router = APIRouter(route_class=ProviderRoute)
 assist_service = AssistService()
 
 

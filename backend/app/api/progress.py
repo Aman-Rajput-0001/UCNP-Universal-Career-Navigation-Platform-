@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from app.database import Session
 from app.database import get_db
 from app.schemas.progress import (
     RoadmapProgressUpdateRequest,
@@ -20,13 +20,7 @@ def update_step_progress(
     payload: RoadmapProgressUpdateRequest,
     db: Session = Depends(get_db),
 ) -> RoadmapProgressResponse:
-    try:
-        return progress_service.update_progress(payload, db=db)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to update progress: {str(e)}",
-        )
+    return progress_service.update_progress(payload,db=db)
 
 
 @router.get(
@@ -52,5 +46,5 @@ def get_roadmap_progress(
             progress_percentage=0.0,
             step_statuses={},
         )
-    return res
+    return res.model_copy(update={"roadmap_id": roadmap_id})
 

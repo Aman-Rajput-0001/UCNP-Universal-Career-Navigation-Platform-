@@ -1,3 +1,4 @@
+from app.agents.provider_status import generate,local_result
 import os
 import json
 from typing import Protocol, List, Optional
@@ -35,19 +36,17 @@ class GeminiRecommendationAIProvider:
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
     async def recommend_learning(
         self, request: LearningRecommendationRequest
     ) -> LearningRecommendationResponse:
         if not self.api_key:
-            return self._fallback_learning(request, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_learning(request, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             system_instruction = (
                 "You are an expert technical curriculum designer.\n"
@@ -65,7 +64,7 @@ class GeminiRecommendationAIProvider:
                 f"- Weekly Time Available: {request.available_time or '10-15 hrs/week'}\n"
             )
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
@@ -83,19 +82,17 @@ class GeminiRecommendationAIProvider:
             return LearningRecommendationResponse.model_validate(data)
 
         except Exception as e:
-            return self._fallback_learning(request, reason=f"Gemini execution error: {str(e)}")
+            return local_result(self._fallback_learning(request, reason=f"Gemini execution error: {type(e).__name__}"))
 
     async def recommend_projects(
         self, request: ProjectRecommendationRequest
     ) -> ProjectRecommendationResponse:
         if not self.api_key:
-            return self._fallback_projects(request, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_projects(request, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             system_instruction = (
                 "You are a Senior Principal Engineer and Hiring Reviewer.\n"
@@ -113,7 +110,7 @@ class GeminiRecommendationAIProvider:
                 f"- Educational Background: {request.education_level or 'Standard'}\n"
             )
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
@@ -131,7 +128,7 @@ class GeminiRecommendationAIProvider:
             return ProjectRecommendationResponse.model_validate(data)
 
         except Exception as e:
-            return self._fallback_projects(request, reason=f"Gemini execution error: {str(e)}")
+            return local_result(self._fallback_projects(request, reason=f"Gemini execution error: {type(e).__name__}"))
 
     def _fallback_learning(
         self, request: LearningRecommendationRequest, reason: str

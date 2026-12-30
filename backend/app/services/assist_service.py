@@ -1,6 +1,5 @@
 from typing import Optional
-from sqlalchemy.orm import Session
-from app.models.profile import StudentProfileModel
+from app.database import Session
 from app.schemas.assist import (
     ContextualAssistRequest,
     ContextualAssistResponse,
@@ -20,9 +19,7 @@ class AssistService:
     ) -> ContextualAssistResponse:
         # If profile_id is provided and student_profile is missing, hydrate from database
         if request.profile_id and db and not request.student_profile:
-            profile_record = db.query(StudentProfileModel).filter(
-                StudentProfileModel.id == request.profile_id
-            ).first()
+            profile_record = db.profile(request.profile_id)
 
             if profile_record:
                 request = ContextualAssistRequest(

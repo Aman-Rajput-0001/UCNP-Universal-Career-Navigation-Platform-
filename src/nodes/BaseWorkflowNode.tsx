@@ -62,9 +62,9 @@ export const BaseWorkflowNode = memo(function BaseWorkflowNode({
       {showInputHandle && (
         <Handle
           type="target"
-          position={Position.Left}
+          position={data.reverse ? Position.Right : Position.Left}
           id="target"
-          className="workflow-handle workflow-handle-left"
+          className={data.reverse ? 'workflow-handle workflow-handle-right' : 'workflow-handle workflow-handle-left'}
         />
       )}
 
@@ -136,9 +136,9 @@ export const BaseWorkflowNode = memo(function BaseWorkflowNode({
       {showOutputHandle && (
         <Handle
           type="source"
-          position={Position.Right}
+          position={data.reverse ? Position.Left : Position.Right}
           id="source"
-          className="workflow-handle workflow-handle-right"
+          className={data.reverse ? 'workflow-handle workflow-handle-left' : 'workflow-handle workflow-handle-right'}
         />
       )}
     </div>

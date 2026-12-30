@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
+from app.database import Session
 from app.database import get_db
 from app.schemas.career import (
     CareerDiscoveryRequest,
@@ -18,9 +18,10 @@ from app.schemas.simulation import (
     CareerSimulationRequest,
     CareerSimulationResponse,
 )
-from app.models.profile import StudentProfileModel
 
-router = APIRouter()
+from app.agents.provider_status import ProviderRoute
+
+router = APIRouter(route_class=ProviderRoute)
 
 
 @router.post(
@@ -64,9 +65,7 @@ async def check_eligibility(
 
     if request.profile_id and db:
         try:
-            profile_record = db.query(StudentProfileModel).filter(
-                StudentProfileModel.id == request.profile_id
-            ).first()
+            profile_record = db.profile(request.profile_id)
             if profile_record:
                 education = profile_record.education or education
                 degree = profile_record.degree or degree
@@ -98,9 +97,7 @@ async def analyze_skill_gap_endpoint(
     # If profile_id is provided, merge with stored profile skills
     if request.profile_id and db:
         try:
-            profile_record = db.query(StudentProfileModel).filter(
-                StudentProfileModel.id == request.profile_id
-            ).first()
+            profile_record = db.profile(request.profile_id)
             if profile_record and profile_record.skills:
                 # Merge and preserve unique order
                 existing_set = set(s.lower() for s in current_skills)

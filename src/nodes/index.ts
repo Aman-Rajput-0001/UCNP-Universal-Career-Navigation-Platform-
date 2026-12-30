@@ -25,7 +25,7 @@ export const workflowNodeTypes: NodeTypes = {
   roadmapStepNode: RoadmapStepNode,
   learningNode: LearningNode,
   projectsNode: ProjectsNode,
-  certificationNode: RoadmapStepNode,
+  certificationNode: PlaceholderWorkflowNode,
   internshipNode: InternshipNode,
   resumeNode: PlaceholderWorkflowNode,
   interviewNode: InterviewNode,

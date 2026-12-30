@@ -1,3 +1,4 @@
+from app.agents.provider_status import generate,local_result
 import os
 import json
 from typing import Protocol, List, Optional
@@ -41,7 +42,7 @@ class GeminiMockInterviewAIProvider:
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
         self.base_interview_agent = GeminiInterviewAIProvider(api_key=self.api_key, model=self.model)
 
     async def generate_mock_questions(
@@ -50,15 +51,32 @@ class GeminiMockInterviewAIProvider:
         career = request.target_career or "Software Engineer"
         count = request.question_count
 
-        # Use base interview agent fallback or generation
-        from app.schemas.interview import InterviewGenerateRequest
+        if self.api_key:
+            from google.genai import types
+            from pydantic import BaseModel
+            class Prompt(BaseModel):
+                question: str
+                tip: str
+            class Round(BaseModel):
+                items: list[Prompt]
+            groups = ["technical", "project", "behavioral", "career_specific", "technical", "behavioral"][:count]
+            try:
+                result = await generate(self.api_key, model=self.model,
+                    contents=json.dumps(dict(role=career, skills=request.skills, projects=request.projects)),
+                    config=types.GenerateContentConfig(
+                        system_instruction=f"Ask exactly {count} short interview questions in this category order {groups}. "
+                        "One question per item, max 25 words each. Add one short tip. If no project supplied ask a hypothetical.",
+                        response_mime_type="application/json", response_schema=Round, temperature=0.3))
+                items = Round.model_validate_json(result.text).items
+                if len({q.question.strip().lower() for q in items if q.question.strip()}) == count and len(items)==count:
+                    return [QuestionItem(id=f"mock-q{i+1}",category=groups[i],question=q.question.strip(),
+                                         context_or_tip=q.tip.strip()) for i,q in enumerate(items)]
+            except Exception:
+                pass
 
-        gen_req = InterviewGenerateRequest(
-            target_career=career,
-            skills=request.skills,
-            projects=request.projects,
-        )
-        suite = await self.base_interview_agent.generate_questions(gen_req)
+        from app.schemas.interview import InterviewGenerateRequest
+        gen_req = InterviewGenerateRequest(target_career=career, skills=request.skills, projects=request.projects)
+        suite = local_result(self.base_interview_agent._fallback_generate_interview(gen_req, reason="Local guidance"))
 
         # Assemble a balanced round of questions
         selected: List[QuestionItem] = []
@@ -105,13 +123,11 @@ class GeminiMockInterviewAIProvider:
         self, career_name: str, turns: List[MockInterviewTurn]
     ) -> FinalFeedbackResult:
         if not self.api_key:
-            return self._fallback_final_feedback(career_name, turns, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_final_feedback(career_name, turns, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             turns_transcript = []
             for t in turns:
@@ -149,12 +165,13 @@ class GeminiMockInterviewAIProvider:
                 "Generate the comprehensive final interview report."
             )
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     response_mime_type="application/json",
+                    response_schema=FinalFeedbackResult,
                     temperature=0.2,
                 ),
             )
@@ -196,10 +213,10 @@ class GeminiMockInterviewAIProvider:
                     ]),
                 )
 
-            return self._fallback_final_feedback(career_name, turns, reason="Empty LLM response")
+            return local_result(self._fallback_final_feedback(career_name, turns, reason="Empty LLM response"))
 
         except Exception as e:
-            return self._fallback_final_feedback(career_name, turns, reason=f"Gemini API error: {str(e)}")
+            return local_result(self._fallback_final_feedback(career_name, turns, reason=f"Gemini API error: {type(e).__name__}"))
 
     def _fallback_final_feedback(
         self, career_name: str, turns: List[MockInterviewTurn], reason: str = ""

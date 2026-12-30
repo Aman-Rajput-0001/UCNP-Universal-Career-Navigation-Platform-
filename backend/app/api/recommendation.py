@@ -7,7 +7,9 @@ from app.schemas.recommendation import (
 )
 from app.services.recommendation_service import default_recommendation_service
 
-router = APIRouter()
+from app.agents.provider_status import ProviderRoute
+
+router = APIRouter(route_class=ProviderRoute)
 
 
 @router.post(

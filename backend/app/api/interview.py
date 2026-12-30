@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from app.database import Session
 from app.database import get_db
 from app.schemas.interview import (
     InterviewGenerateRequest,
@@ -9,7 +9,9 @@ from app.schemas.interview import (
 )
 from app.services.interview_service import InterviewService
 
-router = APIRouter()
+from app.agents.provider_status import ProviderRoute
+
+router = APIRouter(route_class=ProviderRoute)
 interview_service = InterviewService()
 
 

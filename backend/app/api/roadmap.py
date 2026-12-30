@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
+from app.database import Session
 from app.database import get_db
 from app.schemas.roadmap import (
     RoadmapGenerateRequest,
@@ -9,7 +9,9 @@ from app.schemas.roadmap import (
 )
 from app.services.roadmap_service import default_roadmap_service
 
-router = APIRouter()
+from app.agents.provider_status import ProviderRoute
+
+router = APIRouter(route_class=ProviderRoute)
 
 
 @router.post(

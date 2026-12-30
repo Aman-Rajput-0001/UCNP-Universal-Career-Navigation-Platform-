@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from app.database import Session
 from app.database import get_db
 from app.schemas.profile import StudentProfileCreate, StudentProfileResponse
 from app.services.profile_service import save_student_profile, get_student_profile_by_id
@@ -11,7 +11,7 @@ router = APIRouter()
     "/profile",
     response_model=StudentProfileResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Create or update student profile in PostgreSQL",
+    summary="Create or update student profile in Google Sheets",
 )
 async def create_profile(
     profile_data: StudentProfileCreate,
@@ -29,7 +29,7 @@ async def create_profile(
 @router.get(
     "/profile/{profile_id}",
     response_model=StudentProfileResponse,
-    summary="Get student profile by ID from PostgreSQL",
+    summary="Get student profile by ID from Google Sheets",
 )
 async def get_profile(
     profile_id: str,

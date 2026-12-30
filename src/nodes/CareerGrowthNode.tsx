@@ -20,7 +20,7 @@ export const CareerGrowthNode = memo(function CareerGrowthNode(
       }}
       selected={selected}
       showInputHandle={true}
-      showOutputHandle={false}
+      showOutputHandle={true}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {data.targetCareer && (

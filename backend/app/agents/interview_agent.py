@@ -1,3 +1,4 @@
+from app.agents.provider_status import generate,local_result
 import os
 import json
 from typing import Protocol, List, Optional
@@ -35,19 +36,17 @@ class GeminiInterviewAIProvider:
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
     async def generate_questions(
         self, request: InterviewGenerateRequest
     ) -> InterviewGenerateResponse:
         if not self.api_key:
-            return self._fallback_generate_interview(request, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_generate_interview(request, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             profile = request.student_profile
             edu = profile.education if profile else "Skill-first"
@@ -82,12 +81,13 @@ class GeminiInterviewAIProvider:
                 "Generate 3-4 high-yield questions for each category: Technical, Behavioral, Project, and Career-Specific."
             )
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     response_mime_type="application/json",
+                    response_schema=InterviewGenerateResponse,
                     temperature=0.3,
                 ),
             )
@@ -98,6 +98,11 @@ class GeminiInterviewAIProvider:
                 beh = [QuestionItem(**q) for q in data.get("behavioral_questions", [])]
                 proj = [QuestionItem(**q) for q in data.get("project_questions", [])]
                 role = [QuestionItem(**q) for q in data.get("career_specific_questions", [])]
+                if not all([tech,beh,proj,role]):
+                    raise ValueError('Incomplete interview groups')
+                for prefix,items in [('tech',tech),('behavior',beh),('project',proj),('role',role)]:
+                    for index,question in enumerate(items,1):
+                        question.id=f'{prefix}-{index}'
                 total = len(tech) + len(beh) + len(proj) + len(role)
 
                 return InterviewGenerateResponse(
@@ -113,22 +118,20 @@ class GeminiInterviewAIProvider:
                     ),
                 )
 
-            return self._fallback_generate_interview(request, reason="Empty LLM response")
+            return local_result(self._fallback_generate_interview(request, reason="Empty LLM response"))
 
         except Exception as e:
-            return self._fallback_generate_interview(request, reason=f"Gemini API error: {str(e)}")
+            return local_result(self._fallback_generate_interview(request, reason=f"Gemini API error: {type(e).__name__}"))
 
     async def evaluate_answer(
         self, request: InterviewAnswerSubmitRequest
     ) -> InterviewAnswerEvaluateResponse:
         if not self.api_key:
-            return self._fallback_evaluate_answer(request, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_evaluate_answer(request, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             system_instruction = (
                 "You are a Senior Engineering Hiring Manager evaluating an interview answer.\n"
@@ -158,12 +161,13 @@ class GeminiInterviewAIProvider:
                 "Evaluate the candidate's answer and produce structured feedback."
             )
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     response_mime_type="application/json",
+                    response_schema=InterviewAnswerEvaluateResponse,
                     temperature=0.2,
                 ),
             )
@@ -183,10 +187,10 @@ class GeminiInterviewAIProvider:
                     ),
                 )
 
-            return self._fallback_evaluate_answer(request, reason="Empty LLM response")
+            return local_result(self._fallback_evaluate_answer(request, reason="Empty LLM response"))
 
         except Exception as e:
-            return self._fallback_evaluate_answer(request, reason=f"Gemini API error: {str(e)}")
+            return local_result(self._fallback_evaluate_answer(request, reason=f"Gemini API error: {type(e).__name__}"))
 
     def _fallback_generate_interview(
         self, request: InterviewGenerateRequest, reason: str = ""
@@ -356,6 +360,7 @@ class GeminiInterviewAIProvider:
             feedback = "Solid foundation! You outlined the core idea, but deepening technical specificity or measurable impact will elevate this to an offer-worthy response."
             strengths = ["Clear conceptual grasp of the topic", "Cohesive phrasing"]
             tips = [
+                "Explain how you measured that change and what baseline you used." if any(c.isdigit() for c in request.answer) else
                 "Add 1-2 sentences quantifying the result (e.g. 'reduced latency by 35%', 'handled 5k requests').",
                 "Explain the 'why' behind your decision, not just what was done.",
             ]

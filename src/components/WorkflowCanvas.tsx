@@ -1,3 +1,4 @@
+import { branch, related, changeGoal } from '../services/graph'
 import { useState, useCallback, useMemo, useEffect } from 'react'
 import {
   ReactFlow,
@@ -23,21 +24,19 @@ import { NodeConfigPanel } from './NodeConfigPanel'
 import { CareerComparisonModal } from './CareerComparisonModal'
 import { MockInterviewModal } from './MockInterviewModal'
 import {
-  saveWorkflowToLocalStorage,
-  loadWorkflowFromLocalStorage,
+  writeWorkflow,
+  readWorkflow,
 } from '../services/workflowStorage'
 import {
   checkBackendHealth,
   fetchRoadmapProgressApi,
   simulateCareerApi,
 } from '../services/api'
-import type { NodeTypeDefinition } from '../data/nodeLibrary'
+import { WORKFLOW_NODE_DEFINITIONS, type NodeTypeDefinition } from '../data/nodeLibrary'
 import type {
   StudentProfileNodeData,
   AIRoadmapNodeData,
-  RoadmapStepNodeData,
   SimulationNodeData,
-  StepProgressStatus,
   WorkflowNodeData,
 } from '../types/workflow'
 
@@ -132,7 +131,7 @@ const defaultInitialNodes: Node<WorkflowNodeData>[] = [
       status: 'idle',
       summaryItems: [
         { label: 'Category', value: 'GOAL' },
-        { label: 'Target', value: 'Full Stack Developer / AI' },
+        { label: 'Target', value: 'AI Engineer / Full Stack Developer' },
       ],
     },
   },
@@ -147,7 +146,7 @@ const defaultInitialNodes: Node<WorkflowNodeData>[] = [
       category: 'roadmap',
       icon: '🗺️',
       status: 'idle',
-      targetCareer: 'Full Stack Developer',
+      targetCareer: 'AI Engineer / Full Stack Developer',
       summaryItems: [
         { label: 'Category', value: 'ROADMAP' },
         { label: 'Plan', value: 'Adaptive Milestones' },
@@ -393,18 +392,48 @@ const defaultInitialEdges: Edge[] = [
   },
 ]
 
-export function WorkflowCanvas() {
+function completePathway(nodes:Node<WorkflowNodeData>[],edges:Edge[]){
+  const extra:Node<WorkflowNodeData>[] = []
+  const links:Edge[]=[]
+  for (const [index,type] of ['marketTrendsNode','simulationNode'].entries()){
+    const item=WORKFLOW_NODE_DEFINITIONS.find(n=>n.type===type)!
+    const id=type+'-'+nodes[0].id
+    extra.push({id,type,position:{x:460-index*360,y:890},data:{
+      title:item.name,description:item.description,category:item.category,icon:item.icon,
+      status:'idle',reverse:true,summaryItems:item.defaultSummary}})
+    links.push({id:'link-'+id,source:index?extra[0].id:nodes[13].id,target:id,animated:true})
+  }
+  return {nodes:[...nodes,...extra],edges:[...edges,...links]}
+}
+const initial=completePathway(defaultInitialNodes,defaultInitialEdges)
+
+export function WorkflowCanvas({saved,accountName,logout}:{saved:Awaited<ReturnType<typeof readWorkflow>>,accountName:string,logout:()=>void}) {
   const [nodes, setNodes] = useState<Node<WorkflowNodeData>[]>(() => {
-    const saved = loadWorkflowFromLocalStorage()
-    return saved ? saved.nodes : defaultInitialNodes
+    return saved ? saved.nodes : initial.nodes
   })
   const [edges, setEdges] = useState<Edge[]>(() => {
-    const saved = loadWorkflowFromLocalStorage()
-    return saved ? saved.edges : defaultInitialEdges
+    return saved ? saved.edges : initial.edges
   })
-  const [isLibraryOpen, setIsLibraryOpen] = useState(true)
+  const [isLibraryOpen, setIsLibraryOpen] = useState(() => window.innerWidth > 900)
+  useEffect(()=>{
+    const mobile=window.matchMedia('(max-width:900px)')
+    const close=()=>{if(mobile.matches)setIsLibraryOpen(false)}
+    mobile.addEventListener('change',close)
+    return ()=>mobile.removeEventListener('change',close)
+  },[])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const [listMode,setListMode]=useState(true)
+  const [toolsOpen,setToolsOpen]=useState(false)
+  const [checkpoint,setCheckpoint]=useState(false)
+  const [restored,setRestored]=useState(0)
+  const [source,setSource]=useState('')
+  useEffect(()=>{
+    const onSource=(e:Event)=>setSource((e as CustomEvent<string>).detail)
+    window.addEventListener('provider',onSource)
+    return ()=>window.removeEventListener('provider',onSource)
+  },[])
+  const [mode, setMode] = useState('')
   const [backendConnected, setBackendConnected] = useState<boolean | null>(null)
   const [isCompareOpen, setIsCompareOpen] = useState(false)
   const [isMockModalOpen, setIsMockModalOpen] = useState(false)
@@ -418,6 +447,7 @@ export function WorkflowCanvas() {
       const res = await checkBackendHealth()
       if (isMounted) {
         setBackendConnected(res.connected)
+        setMode(res.data ? [res.data.storage, res.data.ai].filter(Boolean).join(' · ') : '')
       }
     }
 
@@ -432,59 +462,23 @@ export function WorkflowCanvas() {
 
   // Hydrate roadmap progress from backend on initial mount if a roadmap node is present
   useEffect(() => {
-    const roadmapNode = nodes.find((n) => n.type === 'aiRoadmapNode')
-    if (roadmapNode) {
-      const roadmapId = roadmapNode.id
-      fetchRoadmapProgressApi(roadmapId).then((res) => {
-        if (res.success && res.data && res.data.total_steps > 0) {
-          const progressData = res.data
-          const statuses = progressData.step_statuses || {}
-
-          setNodes((prev) =>
-            prev.map((n) => {
-              if (n.id === roadmapNode.id) {
-                const completedIds = Object.entries(statuses)
-                  .filter(([, st]) => st === 'completed')
-                  .map(([id]) => id)
-                return {
-                  ...n,
-                  data: {
-                    ...n.data,
-                    progressPercentage: progressData.progress_percentage,
-                    progressData,
-                    completedStepIds: completedIds,
-                  } as AIRoadmapNodeData,
-                }
-              }
-              if (n.type === 'roadmapStepNode') {
-                const stepData = n.data as RoadmapStepNodeData
-                const stepKey = stepData.stepId || n.id
-                if (statuses[stepKey]) {
-                  const st = statuses[stepKey] as StepProgressStatus
-                  return {
-                    ...n,
-                    data: {
-                      ...n.data,
-                      progressStatus: st,
-                      status: st === 'completed' ? 'success' : st === 'in_progress' ? 'running' : 'idle',
-                      statusMessage:
-                        st === 'completed'
-                          ? 'Completed'
-                          : st === 'in_progress'
-                          ? 'In Progress'
-                          : 'Not Started',
-                    } as RoadmapStepNodeData,
-                  }
-                }
-              }
-              return n
-            })
-          )
-        }
+    let active = true
+    for (const root of nodes.filter(n => n.type === 'aiRoadmapNode' && n.data.progressKey)) {
+      fetchRoadmapProgressApi(String(root.data.progressKey)).then(({data}) => {
+        if (!active || !data?.total_steps) return
+        const completed = Object.keys(data.step_statuses).filter(k => data.step_statuses[k] === 'completed')
+        setNodes(prev => prev.map(n => {
+          if (n.id === root.id && n.data.progressKey === root.data.progressKey)
+            return {...n,data:{...n.data,progressPercentage:data.progress_percentage,progressData:data,completedStepIds:completed}}
+          const state = data.step_statuses[String(n.data.stepId)]
+          if (!state || !n.id.startsWith('step-node-'+root.id+'-')) return n
+          return {...n,data:{...n.data,progressStatus:state,status:state==='completed'?'success':state==='in_progress'?'running':'idle'}}
+        }))
       })
     }
+    return () => {active = false}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [restored])
 
   // Auto-dismiss notification toast
   useEffect(() => {
@@ -513,12 +507,20 @@ export function WorkflowCanvas() {
   )
 
   const onConnect: OnConnect = useCallback(
-    (connection) => setEdges((eds) => addEdge({ ...connection, animated: true }, eds)),
-    []
+    (connection) => {
+      if (connection.source === connection.target || related(connection.target, edges).has(connection.source)) {
+        setToastMessage('Connect forward to avoid a loop')
+        return
+      }
+      if(edges.some(e=>e.source===connection.source && e.target===connection.target))return
+      setEdges(eds => addEdge({...connection, animated:true}, eds))
+    },
+    [edges]
   )
 
   const onNodeClick: NodeMouseHandler = useCallback((_event, node) => {
     setSelectedNodeId(node.id)
+    if (window.innerWidth <= 900) setIsLibraryOpen(false)
   }, [])
 
   const onPaneClick = useCallback(() => {
@@ -558,81 +560,89 @@ export function WorkflowCanvas() {
     })
 
     setSelectedNodeId(id)
+    setToolsOpen(false)
+    if (window.innerWidth <= 900) setIsLibraryOpen(false)
   }, [])
+
+  useEffect(()=>{
+    if (!checkpoint) return
+    void writeWorkflow(nodes,edges).catch(()=>setToastMessage('Workflow sync failed. Please save again.'))
+    setCheckpoint(false)
+  },[checkpoint,nodes,edges])
 
   const handleUpdateNodeData = useCallback(
     (nodeId: string, updatedData: Partial<WorkflowNodeData>) => {
-      setNodes((nds) =>
-        nds.map((node) => {
-          if (node.id === nodeId) {
-            return {
-              ...node,
-              data: {
-                ...node.data,
-                ...updatedData,
-              },
-            }
-          }
-          return node
+      const roadmap = (updatedData as AIRoadmapNodeData).roadmapResult
+      if (updatedData.progressData || updatedData.lastMockSessionId || updatedData.replanSummary || updatedData.profileId || updatedData.applications || updatedData.credentials || updatedData.roadmapResult) setCheckpoint(true)
+      const prefix = 'step-node-'+nodeId+'-'
+      if (roadmap) {
+        const ids = new Set(roadmap.steps.map(step=>prefix+step.id))
+        setEdges(prev => [...prev.filter(e => !e.target.startsWith(prefix) &&
+          (!e.source.startsWith(prefix) || ids.has(e.source))), ...roadmap.steps.map((step,i)=>{
+          const source=i ? prefix+roadmap.steps[i-1].id : nodeId
+          return {id:'route-'+prefix+step.id, source,target:prefix+step.id,animated:true}
+        })])
+      }
+      setNodes(nds => {
+        const node = nds.find(n => n.id === nodeId)
+        if (!node) return nds
+        const goal = updatedData.careerGoal
+        const changed = typeof goal === 'string' && goal !== node.data.careerGoal
+        const applied = updatedData.status==='success' && typeof updatedData.targetCareer==='string' &&
+          ['aiRoadmapNode','skillGapAnalysisNode','eligibilityCheckerNode'].includes(node.type||'')
+        const linked=related(nodeId,edges)
+        const updated = changed ? changeGoal(nds,edges,nodeId,goal) : applied ? nds.map(n=>{
+          if(!linked.has(n.id) || ['simulationNode','roadmapStepNode'].includes(n.type||'') ||
+             n.data.targetCareer===updatedData.targetCareer)return n
+          return {...n,data:{...n.data,targetCareer:updatedData.targetCareer,careerFocus:updatedData.targetCareer,
+            status:'idle' as const,statusMessage:'Refresh for new target',roadmapResult:undefined,progressKey:undefined,
+            completedStepIds:[],eligibilityResult:undefined,skillGapResult:undefined,learningRecommendations:undefined,
+            projectRecommendations:undefined,interviewSuite:undefined,internshipData:undefined,entryRoleData:undefined,
+            guidance:undefined,stagesData:undefined,trendsData:undefined,lastMockSessionId:undefined,credentialsList:undefined,
+            summaryItems:[{label:'Target',value:String(updatedData.targetCareer)}]}}
+        }) : nds
+        const next=updated.map(n => n.id === nodeId ? {...n,data:{...n.data,...updatedData}} : n)
+        if (!roadmap) return next
+        const keep=next.filter(n=>!n.id.startsWith(prefix))
+        const completed=(updatedData as AIRoadmapNodeData).completedStepIds || []
+        const y=Math.max(...keep.map(n=>n.position.y+(n.measured?.height||300)))+100
+        const steps: Node<WorkflowNodeData>[] = roadmap.steps.map((step,index)=>{
+          const done=completed.includes(step.id)
+          return {id:prefix+step.id,type:'roadmapStepNode',
+            position:{x:100+390*(index%4),y:y+Math.floor(index/4)*350},
+            data:{title:step.title,description:step.description,category:'roadmap',icon:'📍',
+              roadmapId:nodeId,stepId:step.id,stepType:step.type,estimatedDuration:step.estimated_duration,
+              status:done?'success':'idle',progressStatus:done?'completed':'not_started',
+              skills:step.skills,projects:step.projects,resources:step.resources,
+              completionCriteria:step.completion_criteria,prerequisites:step.prerequisites}}
         })
-      )
-    },
-    []
-  )
-
-  const handleAddGeneratedRoadmapSteps = useCallback(
-    (newNodes: Node<WorkflowNodeData>[], newEdges: Edge[]) => {
-      setNodes((prevNodes) => {
-        // Filter out any previous steps from this generation run if IDs match
-        const existingIds = new Set(newNodes.map((n) => n.id))
-        const remaining = prevNodes.filter((n) => !existingIds.has(n.id))
-        return [...remaining, ...newNodes]
-      })
-      setEdges((prevEdges) => {
-        const existingEdgeIds = new Set(newEdges.map((e) => e.id))
-        const remaining = prevEdges.filter((e) => !existingEdgeIds.has(e.id))
-        return [...remaining, ...newEdges]
-      })
-    },
-    []
-  )
-
-  const handleReplanRoadmapSteps = useCallback(
-    (
-      roadmapNodeId: string,
-      completedStepIds: string[],
-      newRemainingNodes: Node<WorkflowNodeData>[],
-      newEdges: Edge[]
-    ) => {
-      setNodes((prevNodes) => {
-        // Keep non-roadmap nodes, AND keep completed roadmap step nodes
-        const kept = prevNodes.filter((n) => {
-          if (!n.id.startsWith(`step-node-${roadmapNodeId}-`)) return true
-          const stepId = n.id.replace(`step-node-${roadmapNodeId}-`, '')
-          return completedStepIds.includes(stepId)
-        })
-        return [...kept, ...newRemainingNodes]
-      })
-      setEdges((prevEdges) => {
-        // Remove stale edges between uncompleted steps
-        const validEdges = prevEdges.filter((e) => {
-          return !e.id.includes(`edge-step-node-${roadmapNodeId}-`) && !e.id.startsWith(`edge-${roadmapNodeId}-`)
-        })
-        return [...validEdges, ...newEdges]
+        return [...keep,...steps]
       })
     },
-    []
+    [edges]
   )
 
-  const handleSaveWorkflow = useCallback(() => {
-    saveWorkflowToLocalStorage(nodes, edges)
-    setToastMessage('Workflow saved to storage')
-  }, [nodes, edges])
+  // Remove orphaned generated steps after a goal change or roadmap deletion.
+  useEffect(() => {
+    const dead = new Set(nodes.filter(n => n.type === 'roadmapStepNode' &&
+      !nodes.some(r => r.type === 'aiRoadmapNode' && r.data.roadmapResult && n.id.startsWith('step-node-'+r.id+'-'))).map(n=>n.id))
+    if (!dead.size) return
+    setNodes(list => list.filter(n=>!dead.has(n.id)))
+    setEdges(list => list.filter(e=>!dead.has(e.source) && !dead.has(e.target)))
+  }, [nodes])
 
-  const handleLoadWorkflow = useCallback(() => {
-    const saved = loadWorkflowFromLocalStorage()
+  const handleSaveWorkflow = useCallback(async () => {
+    try {await writeWorkflow(nodes,edges);setToastMessage('Saved to your account')}
+    catch {setToastMessage('Save failed. Retry before leaving.')}
+  },[nodes,edges])
+
+  const handleLoadWorkflow = useCallback(async () => {
+    let saved
+    try {saved=await readWorkflow()}catch{setToastMessage('Load failed. Retry.');return}
     if (saved) {
+      setRestored(v=>v+1)
       setNodes(saved.nodes)
+      setToolsOpen(false)
       setEdges(saved.edges)
       setSelectedNodeId(null)
       setToastMessage('Workflow loaded')
@@ -680,7 +690,7 @@ export function WorkflowCanvas() {
       const startX = 100
       const startY = 140
       const xGap = 360
-      const yGap = 250
+      const yGap = Math.max(300,...currentNodes.map(n=>(n.measured?.height||250)+55))
       const nodesPerRow = 4
 
       // Sequence of the 14 core nodes for optimal visual reading:
@@ -723,6 +733,7 @@ export function WorkflowCanvas() {
 
         return {
           ...node,
+          data:{...node.data,reverse:isReversedRow},
           position: {
             x: startX + col * xGap,
             y: startY + row * yGap,
@@ -734,26 +745,24 @@ export function WorkflowCanvas() {
     setToastMessage('Canvas auto-arranged cleanly!')
   }, [nodes.length])
 
-  const handleDeleteWorkflow = useCallback(() => {
-    if (nodes.length === 0) {
-      setToastMessage('Canvas is already empty')
-      return
-    }
+  const handleDeleteWorkflow = useCallback(async () => {
+
     const confirmed = window.confirm(
       'Are you sure you want to delete the entire workflow? This will remove all nodes, connections, and clear saved workflow state.'
     )
     if (!confirmed) return
 
+    try {await writeWorkflow([],[])}catch{setToastMessage('Clear failed. Workflow retained.');return}
     setNodes([])
     setEdges([])
     setSelectedNodeId(null)
-    localStorage.removeItem('career_navigator_workflow')
     setToastMessage('Workflow deleted')
-  }, [nodes.length])
+  }, [])
 
   const handleGenerateCareerProgressionPathway = useCallback(() => {
+    if (nodes.length && !window.confirm('Replace the current canvas with a new pathway? Save first to keep your changes.')) return
     // Collect profile data if user already filled it out, otherwise use clean defaults
-    const profileNode = nodes.find((n) => n.type === 'studentProfileNode')
+    const profileNode = (selectedNodeId ? branch(nodes,edges,selectedNodeId) : nodes).find(n=>n.type==='studentProfileNode')
     const profileData = (profileNode?.data || {}) as StudentProfileNodeData
     const timestamp = Date.now()
 
@@ -850,7 +859,7 @@ export function WorkflowCanvas() {
           status: 'idle',
           summaryItems: [
             { label: 'Category', value: 'GOAL' },
-            { label: 'Target', value: profileData.careerGoal || 'Full Stack Developer / AI' },
+            { label: 'Target', value: profileData.careerGoal || 'AI Engineer / Full Stack Developer' },
           ],
         },
       },
@@ -1102,14 +1111,17 @@ export function WorkflowCanvas() {
       },
     ]
 
-    setNodes(coreNodes)
-    setEdges(coreEdges)
+    const path=completePathway(coreNodes,coreEdges)
+    setNodes(path.nodes)
+    setEdges(path.edges)
     setSelectedNodeId(coreNodes[0].id)
+    setToolsOpen(false)
+    if(window.innerWidth<=900)setIsLibraryOpen(false)
     setToastMessage('Complete Core Workflow instantiated! (INPUT → DISCOVERY → ANALYSIS → GOAL → ROADMAP → EXECUTION → CAREER GROWTH)')
-  }, [nodes])
+  }, [nodes,edges,selectedNodeId])
 
   const handleSimulateAlternativeCareer = useCallback(async (careerName: string) => {
-    const profileNode = nodes.find((n) => n.type === 'studentProfileNode')
+    const profileNode = (selectedNodeId ? branch(nodes,edges,selectedNodeId) : nodes).find(n=>n.type==='studentProfileNode')
     const profileData = (profileNode?.data || {}) as StudentProfileNodeData
 
     const candidateSkills = (profileData.skills || 'Python, SQL, React')
@@ -1140,8 +1152,8 @@ export function WorkflowCanvas() {
     // Determine non-colliding position offset
     const existingSimNodes = nodes.filter((n) => n.type === 'simulationNode')
     const simIndex = existingSimNodes.length
-    const xPos = 420 + simIndex * 330
-    const yPos = 620
+    const xPos = 100 + simIndex * 400
+    const yPos = Math.max(0,...nodes.map(n=>n.position.y+(n.measured?.height || 300)))+100
 
     const newSimulationNode: Node<WorkflowNodeData> = {
       id: `sim-node-${timestamp}`,
@@ -1176,110 +1188,30 @@ export function WorkflowCanvas() {
       })
     }
 
-    setNodes((prev) => {
-      let updated = [...prev, newSimulationNode]
-
-      // If user chose to apply this What-If target career to the active roadmap or if roadmap node exists:
-      updated = updated.map((n) => {
-        if (n.type === 'careerGoalNode') {
-          return {
-            ...n,
-            data: {
-              ...n.data,
-              status: 'success',
-              statusMessage: `What-If: ${simData.career}`,
-              summaryItems: [
-                { label: 'Target Role', value: simData.career },
-                { label: 'Simulated Path', value: `${simData.major_steps.length} Milestones` },
-              ],
-            },
-          }
-        }
-        if (n.type === 'aiRoadmapNode') {
-          return {
-            ...n,
-            data: {
-              ...n.data,
-              status: 'success',
-              statusMessage: `Recalculated for ${simData.career}`,
-              targetCareer: simData.career,
-              roadmapResult: {
-                career_name: simData.career,
-                total_estimated_duration: `${simData.major_steps.length * 4} Weeks`,
-                summary: simData.estimated_path,
-                steps: simData.major_steps.map((ms) => ({
-                  id: `sim-step-${ms.step_number}`,
-                  title: ms.title,
-                  type: ms.phase.toLowerCase().includes('learn') ? 'learning' : ms.phase.toLowerCase().includes('project') ? 'project' : ms.phase.toLowerCase().includes('cert') ? 'certification' : 'job',
-                  description: ms.focus,
-                  prerequisites: ms.step_number > 1 ? [`sim-step-${ms.step_number - 1}`] : [],
-                  skills: simData.skill_gap.missing_skills.slice((ms.step_number - 1) * 2, ms.step_number * 2),
-                  estimated_duration: ms.estimated_duration,
-                  projects: [ms.deliverable],
-                  resources: ['Official documentation & practical guides'],
-                  completion_criteria: ms.deliverable,
-                })),
-              },
-              summaryItems: [
-                { label: 'Target Career', value: simData.career },
-                { label: 'Recalculated', value: `${simData.major_steps.length} Milestones` },
-              ],
-            } as AIRoadmapNodeData,
-          }
-        }
-        if (n.type === 'skillGapAnalysisNode') {
-          return {
-            ...n,
-            data: {
-              ...n.data,
-              status: 'success',
-              statusMessage: `${simData.skill_gap.missing_skills.length} Gaps (${simData.skill_gap.skill_level})`,
-              targetCareer: simData.career,
-              skillGapResult: simData.skill_gap,
-              summaryItems: [
-                { label: 'Career', value: simData.career },
-                { label: 'Level', value: simData.skill_gap.skill_level },
-                { label: 'Missing', value: `${simData.skill_gap.missing_skills.length} skills` },
-              ],
-            },
-          }
-        }
-        if (n.type === 'eligibilityCheckerNode') {
-          return {
-            ...n,
-            data: {
-              ...n.data,
-              status: 'success',
-              statusMessage: `Status: ${simData.eligibility.status}`,
-              targetCareer: simData.career,
-              eligibilityResult: simData.eligibility,
-              summaryItems: [
-                { label: 'Career', value: simData.career },
-                { label: 'Status', value: simData.eligibility.status },
-              ],
-            },
-          }
-        }
-        return n
-      })
-
-      return updated
-    })
-
+    setNodes(prev => [...prev, newSimulationNode])
     setEdges((prev) => [...prev, ...newEdges])
     setSelectedNodeId(newSimulationNode.id)
-    setToastMessage(`Recalculated roadmap & pathway for "${simData.career}"!`)
-  }, [nodes])
+    setToolsOpen(false)
+    if(window.innerWidth<=900)setIsLibraryOpen(false)
+    setToastMessage(`Added separate simulation for "${simData.career}"!`)
+  }, [nodes,edges,selectedNodeId])
 
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) || null,
     [nodes, selectedNodeId]
   )
 
+  const canvasNodes=useMemo(()=>nodes.map(n=>{
+    const reverse = n.data.reverse ?? ['careerGoalNode','aiRoadmapNode','learningNode','projectsNode','jobNode','careerGrowthNode'].includes(n.type||'')
+    return reverse ? {...n,data:{...n.data,reverse:true}} : n
+  }),[nodes])
+  const inputs = selectedNodeId ? branch(nodes,edges,selectedNodeId) : nodes
+  const scope = selectedNodeId ? branch(nodes,edges,selectedNodeId,true) : nodes
+  const context = selectedNodeId ? scope : branch(nodes, edges, nodes.find(n=>n.type==='studentProfileNode')?.id || '', true)
   return (
     <div style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column' }}>
       {/* Top Application Bar */}
-      <header
+      <header className={toolsOpen ? "tools-open" : ""}
         style={{
           minHeight: '52px',
           background: '#0b1120',
@@ -1295,7 +1227,7 @@ export function WorkflowCanvas() {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <button
-            onClick={() => setIsLibraryOpen((prev) => !prev)}
+            onClick={() => { setIsLibraryOpen((prev) => !prev); if (window.innerWidth <= 900) setSelectedNodeId(null) }}
             type="button"
             style={{
               background: isLibraryOpen ? '#1e3a8a' : '#1e293b',
@@ -1331,10 +1263,11 @@ export function WorkflowCanvas() {
                 border: '1px solid #334155',
               }}
             >
-              Workflow Canvas
+              UCNP
             </span>
           </div>
 
+          <button type="button" className="mobile-tools" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(!toolsOpen)}>{toolsOpen?'Close':'Tools'}</button>
           <span style={{ fontSize: '11px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '4px' }}>
             <span>•</span>
             <span>{nodes.length} nodes</span>
@@ -1344,6 +1277,11 @@ export function WorkflowCanvas() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button type="button" className="signout" title={accountName} onClick={()=>{if(confirm('Sign out? Save any unsaved edits first.'))logout()}}>Sign out</button>
+          <select className="jump" aria-label="Open workflow node" value={selectedNodeId||''} onChange={e=>{setSelectedNodeId(e.target.value||null); setToolsOpen(false); if(window.innerWidth<=900)setIsLibraryOpen(false)}}>
+            <option value="">Open node…</option>
+            {nodes.map((n,i)=><option key={n.id} value={n.id}>{i+1} · {n.data.title}</option>)}
+          </select>
           {/* Backend Status Indicator */}
           <div
             style={{
@@ -1374,7 +1312,7 @@ export function WorkflowCanvas() {
               }}
             />
             <span>
-              Backend: {backendConnected === null ? 'Checking...' : backendConnected ? 'Connected' : 'Offline'}
+              Backend: {backendConnected === null ? 'Checking...' : backendConnected ? (source ? mode.split(' · ')[0]+' · Last result: '+source : mode || 'Connected') : 'Offline'}
             </span>
           </div>
 
@@ -1390,7 +1328,7 @@ export function WorkflowCanvas() {
                 fontWeight: 500,
               }}
             >
-              ✓ {toastMessage}
+              {toastMessage}
             </span>
           )}
 
@@ -1694,7 +1632,7 @@ export function WorkflowCanvas() {
       </header>
 
       {/* Main Workspace with Node Library Sidebar, Canvas & Node Config Panel */}
-      <div style={{ flex: 1, display: 'flex', position: 'relative', overflow: 'hidden' }}>
+      <div className="workspace" style={{ flex: 1, display: 'flex', position: 'relative', overflow: 'hidden' }}>
         <NodeLibrary
           isOpen={isLibraryOpen}
           onClose={() => setIsLibraryOpen(false)}
@@ -1702,8 +1640,22 @@ export function WorkflowCanvas() {
         />
 
         <div style={{ flex: 1, position: 'relative', height: '100%' }}>
+          {nodes.length>0 && !selectedNode && !isLibraryOpen && <div className={'phone-path '+(listMode?'steps':'map')}>
+            <div className="path-title"><strong>My pathway</strong>
+              <button onClick={()=>setListMode(!listMode)}>{listMode?'View graph':'View list'}</button>
+            </div>
+            {listMode && nodes.map((item,i)=>{
+              const incoming=edges.filter(e=>e.target===item.id)
+              const source=nodes.find(n=>n.id===incoming[0]?.source)
+              return <button key={item.id} className="path-card" onClick={()=>{setSelectedNodeId(item.id);setToolsOpen(false)}}>
+                <span className={'step-index '+item.data.status}>{i+1}</span>
+                <span><strong>{item.data.title}</strong><small>{item.data.statusMessage || (source?'From '+source.data.title: item.type==='studentProfileNode'?'Start with your background':'Choose an input')}</small></span>
+                <span aria-hidden>›</span>
+              </button>
+            })}
+          </div>}
           <ReactFlow
-            nodes={nodes}
+            nodes={canvasNodes}
             edges={edges}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
@@ -1713,7 +1665,7 @@ export function WorkflowCanvas() {
             nodeTypes={workflowNodeTypes}
             colorMode="dark"
             fitView
-            minZoom={0.25}
+            minZoom={0.07}
             maxZoom={2.2}
             defaultEdgeOptions={{
               type: 'smoothstep',
@@ -1737,7 +1689,7 @@ export function WorkflowCanvas() {
                 boxShadow: '0 8px 16px rgba(0, 0, 0, 0.4)',
               }}
             />
-            <MiniMap
+            {nodes.length>18 && <MiniMap
               zoomable
               pannable
               nodeColor={(n) => {
@@ -1758,6 +1710,7 @@ export function WorkflowCanvas() {
                 height: 110,
               }}
             />
+            }
           </ReactFlow>
 
           {/* Empty Canvas Quick-Start Helper */}
@@ -1825,7 +1778,7 @@ export function WorkflowCanvas() {
           )}
 
           {/* Bottom Helpful Canvas Shortcuts Pill */}
-          <div
+          <div className="canvas-help"
             style={{
               position: 'absolute',
               bottom: '14px',
@@ -1853,12 +1806,21 @@ export function WorkflowCanvas() {
         </div>
 
         {selectedNode && (
-          <NodeConfigPanel
+          <NodeConfigPanel key={selectedNode.id}
             selectedNode={selectedNode}
-            nodes={nodes}
+            nodes={inputs}
+            descendants={scope.filter(n=>!inputs.includes(n))}
             onUpdateNodeData={handleUpdateNodeData}
-            onAddRoadmapNodesAndEdges={handleAddGeneratedRoadmapSteps}
-            onReplanRoadmapSteps={handleReplanRoadmapSteps}
+            connections={selectedNode.type==="studentProfileNode" ? null : <details className="tool"><summary>Connections · {edges.filter(e=>e.target===selectedNode.id).length} inputs</summary>
+              {edges.filter(e=>e.target===selectedNode.id).map(e=><button key={e.id} onClick={()=>setEdges(prev=>prev.filter(link=>link.id!==e.id))}>
+                Disconnect {nodes.find(n=>n.id===e.source)?.data.title}</button>)}
+              <label>Connect input<select value="" onChange={e=>onConnect({source:e.target.value,target:selectedNode.id,sourceHandle:null,targetHandle:null})}>
+                <option value="" disabled>Choose a source…</option>
+                {nodes.map((n,i)=>n.id!==selectedNode.id && !related(selectedNode.id,edges).has(n.id) &&
+                  !edges.some(e=>e.source===n.id && e.target===selectedNode.id) &&
+                  <option key={n.id} value={n.id}>{i+1} · {n.data.title}</option>)}
+              </select></label>
+            </details>}
             onDeleteNode={handleDeleteNode}
             onClose={() => setSelectedNodeId(null)}
           />
@@ -1869,16 +1831,16 @@ export function WorkflowCanvas() {
       <CareerComparisonModal
         isOpen={isCompareOpen}
         onClose={() => setIsCompareOpen(false)}
-        nodes={nodes}
+        nodes={context}
       />
 
       {/* Interactive AI Mock Interview Modal */}
       {(() => {
-        const profileNode = nodes.find((n) => n.type === 'studentProfileNode')
+        const profileNode = context.find((n) => n.type === 'studentProfileNode')
         const profileData = profileNode?.data as StudentProfileNodeData | undefined
-        const roadmapNode = nodes.find((n) => n.type === 'aiRoadmapNode')
+        const roadmapNode = context.find((n) => n.type === 'aiRoadmapNode')
         const roadmapData = roadmapNode?.data as AIRoadmapNodeData | undefined
-        const activeInterviewNode = nodes.find((n) => n.type === 'interviewNode')
+        const activeInterviewNode = context.find((n) => n.type === 'interviewNode')
         const interviewNodeData = activeInterviewNode?.data as any
 
         const currentTargetCareer =
@@ -1892,12 +1854,14 @@ export function WorkflowCanvas() {
           : ['Python', 'SQL', 'React']
 
         const currentProjects =
-          roadmapData?.roadmapResult?.steps?.flatMap((s) => s.projects) || [
+            interviewNodeData?.projects || roadmapData?.roadmapResult?.steps?.flatMap((s) => s.projects) || [
             `${currentTargetCareer} Showcase Application`,
           ]
 
         return (
           <MockInterviewModal
+            key={currentTargetCareer}
+            lastSession={interviewNodeData?.lastMockSessionId}
             isOpen={isMockModalOpen}
             onClose={() => setIsMockModalOpen(false)}
             targetCareer={currentTargetCareer}
@@ -1909,7 +1873,7 @@ export function WorkflowCanvas() {
                 handleUpdateNodeData(activeInterviewNode.id, {
                   lastMockSessionId: completedSession.session_id,
                   status: 'success',
-                  statusMessage: `Mock Score: ${completedSession.final_feedback?.overall_score || 8}/10`,
+                  statusMessage: `Mock Score: ${completedSession.final_feedback?.overall_score ?? '—'}/10`,
                 })
               }
             }}

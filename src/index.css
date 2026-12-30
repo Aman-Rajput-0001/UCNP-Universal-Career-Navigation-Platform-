@@ -14,3 +14,97 @@ body,
   background-color: #0f172a;
   color: #f1f5f9;
 }
+:root {color-scheme:dark; --line:#2b4057; --accent:#67e8ce; --soft:#9db4c9}
+button,select,input,textarea { font:inherit }
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible {outline:2px solid var(--accent)!important;outline-offset:2px}
+button:disabled {opacity:.55;cursor:not-allowed!important}
+header {background:#0b1422!important;padding:12px 18px!important;border-bottom:1px solid var(--line)!important}
+header button {min-height:32px;border-radius:8px!important;white-space:nowrap}
+header button:hover,.tool button:hover {filter:brightness(1.16)}
+header>div,header>div>div {min-width:0;max-width:100%;flex-wrap:wrap}
+.workspace {min-height:0;background:radial-gradient(ellipse at 40% 0,#17293e,#0a1220 75%)}
+.workspace aside {flex-shrink:0;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#38516b transparent}
+.workspace .react-flow {background:transparent}
+.workspace .workflow-node {background:linear-gradient(160deg,#192a40,#101c2e);border:1px solid #435775;border-radius:16px;box-shadow:0 8px 22px #04091655}
+.workspace .workflow-node:hover {border-color:#71dac8}
+.workspace .react-flow__edge-path {stroke-width:2.4}
+.tool,.notice {padding:15px;border:1px solid var(--line);border-radius:12px;background:#101e30;color:#d7e4f0;font-size:13px;line-height:1.5;margin:0 0 16px;overflow-wrap:anywhere}
+.tool h3{font-size:17px;color:white;margin:0 0 6px}
+.tool p,.notice{color:#afc5d9}
+.tool p:empty{display:none}
+.tool label{display:block;margin:12px 0 5px;font-size:12px;font-weight:600}
+.tool input:not([type=checkbox]),.tool textarea,.tool select,.jump {display:block;min-width:0;width:100%;padding:9px 10px;border-radius:8px;border:1px solid #39516b;background:#081320;color:#eef8ff;font-size:13px;font-weight:400;margin:5px 0}
+.jump{width:160px;margin:0;cursor:pointer}
+.tool textarea{resize:vertical}
+.tool button{background:#64e0c6;color:#052723;border:0;border-radius:8px;padding:9px 12px;font-weight:650;cursor:pointer;margin:9px 5px 0 0;font-size:12px}
+.tool button+button{background:#2b435c;color:#eef8ff}
+.tool a{display:block;color:#8bd9ff;margin:7px 0}
+.tool article{padding:12px 0;border-top:1px solid var(--line);margin-top:10px}
+.tool article p{margin:4px 0}
+.tool summary{cursor:pointer;color:var(--accent);font-weight:600}
+.tool pre{white-space:pre-wrap;font:13px/1.6 inherit}
+@media(max-width:900px){
+  header{padding:8px!important;gap:6px!important;max-height:38dvh;overflow-y:auto;flex-shrink:0}
+  header>div:first-child>span,header>div:first-child>div>span:last-child,.canvas-help,.react-flow__minimap{display:none!important}
+  header>div:nth-child(2){gap:5px!important;width:100%}
+  header>div:nth-child(2)>div{flex-wrap:wrap!important;max-width:100%;gap:4px!important}
+  header button{padding:6px 8px!important;min-height:34px}
+  header .jump{width:128px}
+  .workspace aside{position:absolute!important;inset:0;width:100%!important;max-width:100vw!important}
+  .workspace aside input,.workspace aside textarea,.workspace aside select{font-size:16px!important}
+  .workspace aside button{min-height:36px}
+  #root>div{height:100dvh!important}
+}
+@media(prefers-reduced-motion:reduce){.react-flow__edge-path,.workflow-node{animation:none!important;transition:none!important}}
+
+.mobile-tools{display:none}
+.workspace .react-flow.dark{--xy-background-color:#0b1320}
+.workspace .react-flow__controls button{background:#15243b;color:#dbeafe;border-color:#31425c}
+.workspace .react-flow__controls svg{fill:currentColor}
+.workspace .workflow-node-status-badge{max-width:120px;text-overflow:ellipsis;overflow:hidden}
+.workspace .workflow-node-header{flex-wrap:wrap}
+.workspace .workflow-node-header-text{min-width:104px}
+@media(max-width:900px){
+  .mobile-tools{display:block;background:#1b354c;color:#bce3ff;border:1px solid #456582;margin-left:auto}
+  header>div:first-child{width:100%}
+  header:not(.tools-open)>div:nth-child(2)>div:not(:first-of-type){display:none!important}
+  header>div:nth-child(2)>span{position:fixed;bottom:8px;left:12px;right:12px;z-index:300;background:#0e342c!important}
+  .workspace aside{z-index:9!important}
+}
+
+.phone-path{display:none}
+@media(max-width:900px){
+  .phone-path{display:block;position:absolute;inset:0;z-index:5;overflow:auto;padding:14px 16px 36px;background:#0b1320}
+  .phone-path.map{bottom:auto;background:#0b1320ea;padding-bottom:6px}
+  .path-title,.path-card{display:flex;align-items:center;gap:14px}
+  .path-title{justify-content:space-between;margin-bottom:12px;font-size:20px}
+  .path-title button{border:1px solid #39516b;border-radius:20px;padding:9px 14px;color:#93eddd;background:#15263b;font-size:13px}
+  .path-card{position:relative;width:100%;text-align:left;padding:14px;background:#142237;border:1px solid #2b415f;color:#edf5ff;border-radius:14px;margin-bottom:14px;font-size:15px}
+  .path-card:not(:last-child)::after{content:'';position:absolute;bottom:-15px;left:30px;height:14px;border-left:2px solid #386980}
+  .path-card small{display:block;color:#acc0d8;margin-top:4px;font-size:12px;overflow-wrap:anywhere}
+  .path-card span:last-child{color:#7dd3fc;margin-left:auto;font-size:23px}
+  .step-index{border-radius:12px;background:#243a58;color:#a7cffe;min-width:33px;line-height:33px;text-align:center;font-size:13px;font-weight:700}
+  .step-index.success{background:#11483f;color:#8cf5da}
+  .step-index.error{background:#4b242c;color:#fecaca}
+  .step-index.running{background:#50361c;color:#fbd798}
+}
+.auth{height:100dvh;overflow:auto;display:grid;grid-template-columns:1fr minmax(340px,430px);align-items:center;gap:7vw;padding:6vh 10vw;background:radial-gradient(ellipse at 18% 85%,#163951,transparent 52%),#091422;color:#edf6ff}
+.intro strong{font-size:12px;letter-spacing:.17em;color:#76e6ce}
+.intro h1{font-size:clamp(50px,6vw,94px);font-weight:700;letter-spacing:-.065em;line-height:1.02;margin:34px 0 24px}
+.intro h1 span,.account button{color:#7cebd1}
+.auth p{color:#b2c5dc;line-height:1.55;max-width:460px}
+.intro p{font-size:18px}
+.route{display:flex;gap:20px;flex-wrap:wrap;margin-top:40px;font-size:14px;color:#93d9fb}
+.route span{padding-top:12px;border-top:2px solid #458aaa}
+.account{padding:32px 36px;border:1px solid #30445e;border-radius:22px;background:#102036;box-shadow:0 24px 80px #020c1944}
+.account h2{margin:0;letter-spacing:-.04em;font-size:29px}
+.account p{margin:8px 0 25px;font-size:14px}
+.account label,.account small{display:block}
+.account label{font-size:14px;font-weight:600;margin:14px 0 6px}
+.account input{display:block;margin-top:7px;width:100%;font-weight:400;border:1px solid #415571;background:#0b1829;border-radius:9px;padding:12px;color:white;font-size:16px}
+.account button{width:100%;padding:12px;background:none;border:0;cursor:pointer;font-size:14px}
+.account button.primary{margin:18px 0 5px;background:#71e0c6;color:#062922;font-size:16px;font-weight:650;border-radius:10px}
+.account small{margin-top:10px;line-height:1.4;font-size:12px;color:#acc2d7}
+.account [role=alert]{color:#ffb1ae;margin:10px 0}
+.signout{background:#162942;color:#d8ebff;border:1px solid #3d5271;cursor:pointer;font-size:12px;padding:6px 10px}
+@media(max-width:850px){.auth{display:block;padding:26px 16px}.intro{max-width:470px;margin:auto}.intro h1,.intro p,.route{display:none}.account{max-width:470px;margin:24px auto;padding:24px}}

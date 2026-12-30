@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from app.database import Session
 from app.database import get_db
 from app.schemas.mock_interview import (
     MockInterviewStartRequest,
@@ -9,7 +9,9 @@ from app.schemas.mock_interview import (
 )
 from app.services.mock_interview_service import MockInterviewService
 
-router = APIRouter()
+from app.agents.provider_status import ProviderRoute
+
+router = APIRouter(route_class=ProviderRoute)
 mock_interview_service = MockInterviewService()
 
 

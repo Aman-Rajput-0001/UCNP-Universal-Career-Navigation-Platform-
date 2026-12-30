@@ -1,6 +1,5 @@
 from typing import Optional
-from sqlalchemy.orm import Session
-from app.models.profile import StudentProfileModel
+from app.database import Session
 from app.schemas.assist import StudentProfileContext
 from app.schemas.interview import (
     InterviewGenerateRequest,
@@ -22,9 +21,7 @@ class InterviewService:
     ) -> InterviewGenerateResponse:
         # Hydrate student profile if profile_id provided
         if request.profile_id and db and not request.student_profile:
-            profile_record = db.query(StudentProfileModel).filter(
-                StudentProfileModel.id == request.profile_id
-            ).first()
+            profile_record = db.profile(request.profile_id)
 
             if profile_record:
                 request = InterviewGenerateRequest(

@@ -15,22 +15,10 @@ interface ContextualAIAssistantProps {
   nodes: Node<WorkflowNodeData>[]
 }
 
-// In-memory cache for assistance by nodeId to keep navigation snappy
-const assistCache: Record<string, ContextualAssistResponse> = {}
-
 export function ContextualAIAssistant({ selectedNode, nodes }: ContextualAIAssistantProps) {
-  const [prevNodeId, setPrevNodeId] = useState(selectedNode.id)
-  const [assistance, setAssistance] = useState<ContextualAssistResponse | null>(
-    () => assistCache[selectedNode.id] || null
-  )
-  const [loading, setLoading] = useState<boolean>(false)
-  const [error, setError] = useState<string | null>(null)
-
-  if (prevNodeId !== selectedNode.id) {
-    setPrevNodeId(selectedNode.id)
-    setAssistance(assistCache[selectedNode.id] || null)
-    setError(null)
-  }
+  const [assistance,setAssistance]=useState<ContextualAssistResponse|null>(null)
+  const [loading,setLoading]=useState(false)
+  const [error,setError]=useState<string|null>(null)
 
   // Extract student profile context
   const profileNode = nodes.find((n) => n.type === 'studentProfileNode')
@@ -42,6 +30,7 @@ export function ContextualAIAssistant({ selectedNode, nodes }: ContextualAIAssis
 
   // Derive target career
   const targetCareer =
+    String(selectedNode.data.simulatedCareer || selectedNode.data.targetCareer || '') ||
     roadmapData?.targetCareer ||
     profileData?.careerGoal ||
     'Software Engineer'
@@ -113,7 +102,6 @@ export function ContextualAIAssistant({ selectedNode, nodes }: ContextualAIAssis
     setLoading(false)
 
     if (res.success && res.data) {
-      assistCache[selectedNode.id] = res.data
       setAssistance(res.data)
     } else {
       setError(res.error || 'Failed to generate contextual guidance')

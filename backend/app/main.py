@@ -1,7 +1,5 @@
 import os
 import sys
-import json
-import time
 from pathlib import Path
 from contextlib import asynccontextmanager
 import logging
@@ -13,9 +11,14 @@ for p in [str(backend_dir), str(current_dir)]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Depends, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from app.database import engine, Base
+from app.database import get_db,preview,call
+
+from app.api.account import router as account_router
+from app.api.listings import router as listings_router
 from app.api.health import router as health_router
 from app.api.profile import router as profile_router
 from app.api.career import router as career_router
@@ -27,22 +30,10 @@ from app.api.assist import router as assist_router
 from app.api.interview import router as interview_router
 from app.api.mock_interview import router as mock_interview_router
 from app.api.market_trends import router as market_trends_router
-import app.models.profile  # Ensure models are registered with Base.metadata
-import app.models.progress
-import app.models.mock_interview
-
-logger = logging.getLogger("uvicorn.error")
-
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize database tables on application startup safely
-    try:
-        Base.metadata.create_all(bind=engine)
-        logger.info("Database tables initialized successfully")
-    except Exception as e:
-        logger.warning(f"Database initialization warning (will retry on query): {e}")
+    if not preview:
+        call('GET','A1:C1')
     yield
 
 
@@ -68,79 +59,42 @@ else:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_origin_regex=r"https://.*\.vercel\.app",
+
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["Content-Type","X-UCNP","X-UCNP-Account"],
 )
 
 
-@app.middleware("http")
-async def log_api_requests_and_responses(request: Request, call_next):
-    """
-    Logs every incoming API call and prints the status and response JSON directly on the terminal.
-    """
-    start_time = time.time()
-    method = request.method
-    path = request.url.path
 
-    print(f"\n==================== [API CALL RECEIVED] ====================")
-    print(f">> [INCOMING REQUEST]: {method} {path}")
-    if request.query_params:
-        print(f">> Query Parameters: {dict(request.query_params)}")
-
-    try:
-        response = await call_next(request)
-        duration_ms = round((time.time() - start_time) * 1000, 2)
-
-        # Intercept response body stream to print JSON in terminal
-        chunks = [chunk async for chunk in response.body_iterator]
-        body_bytes = b"".join(chunks)
-
-        async def stream():
-            for chunk in chunks:
-                yield chunk
-
-        response.body_iterator = stream()
-
-        status_tag = "[SUCCESS]" if response.status_code < 400 else "[CLIENT ERROR]" if response.status_code < 500 else "[SERVER ERROR]"
-        print(f"<< {status_tag} Status {response.status_code} ({duration_ms}ms) -> {method} {path}")
-
-        try:
-            parsed_json = json.loads(body_bytes.decode("utf-8"))
-            print(f"<< [RESPONSE JSON]:\n{json.dumps(parsed_json, indent=2)}")
-        except Exception:
-            text_body = body_bytes.decode("utf-8", errors="replace").strip()
-            if text_body:
-                print(f"<< [RESPONSE BODY]: {text_body[:500]}")
-        print(f"============================================================\n")
-
-        return response
-    except Exception as exc:
-        duration_ms = round((time.time() - start_time) * 1000, 2)
-        print(f"<< [FAILED] ({duration_ms}ms) -> {method} {path}")
-        print(f"<< Exception: {type(exc).__name__}: {str(exc)}")
-        print(f"============================================================\n")
-        raise exc
+@app.middleware('http')
+async def protect(request:Request,call_next):
+    if request.method in ('POST','PUT','DELETE','PATCH') and request.headers.get('x-ucnp')!='1':
+        return JSONResponse({'detail':'UCNP client required.'},403)
+    response=await call_next(request)
+    if request.url.path.startswith('/api/'):
+        response.headers['Cache-Control']='no-store'
+    response.headers['X-Content-Type-Options']='nosniff'
+    response.headers['X-Frame-Options']='DENY'
+    return response
 
 
+app.include_router(account_router,prefix='/api')
 # Include API routers
+app.include_router(listings_router, dependencies=[Depends(get_db)], prefix="/api", tags=["jobs"])
 app.include_router(health_router, prefix="/api", tags=["health"])
-app.include_router(profile_router, prefix="/api", tags=["profile"])
-app.include_router(career_router, prefix="/api", tags=["career"])
-app.include_router(roadmap_router, prefix="/api", tags=["roadmap"])
-app.include_router(recommendation_router, prefix="/api", tags=["recommendation"])
-app.include_router(pathway_router, prefix="/api", tags=["pathway"])
-app.include_router(progress_router, prefix="/api", tags=["progress"])
-app.include_router(assist_router, prefix="/api", tags=["assist"])
-app.include_router(interview_router, prefix="/api", tags=["interview"])
-app.include_router(mock_interview_router, prefix="/api", tags=["mock-interview"])
-app.include_router(market_trends_router, prefix="/api", tags=["market-trends"])
+app.include_router(profile_router, dependencies=[Depends(get_db)], prefix="/api", tags=["profile"])
+app.include_router(career_router, dependencies=[Depends(get_db)], prefix="/api", tags=["career"])
+app.include_router(roadmap_router, dependencies=[Depends(get_db)], prefix="/api", tags=["roadmap"])
+app.include_router(recommendation_router, dependencies=[Depends(get_db)], prefix="/api", tags=["recommendation"])
+app.include_router(pathway_router, dependencies=[Depends(get_db)], prefix="/api", tags=["pathway"])
+app.include_router(progress_router, dependencies=[Depends(get_db)], prefix="/api", tags=["progress"])
+app.include_router(assist_router, dependencies=[Depends(get_db)], prefix="/api", tags=["assist"])
+app.include_router(interview_router, dependencies=[Depends(get_db)], prefix="/api", tags=["interview"])
+app.include_router(mock_interview_router, dependencies=[Depends(get_db)], prefix="/api", tags=["mock-interview"])
+app.include_router(market_trends_router, dependencies=[Depends(get_db)], prefix="/api", tags=["market-trends"])
 
 
-@app.get("/")
-async def root():
-    return {
-        "message": "Career Navigator API is active",
-        "docs": "/docs",
-    }
+dist=backend_dir.parent/'dist'
+if dist.is_dir():
+    app.mount('/',StaticFiles(directory=dist,html=True),name='website')

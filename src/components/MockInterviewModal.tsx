@@ -4,12 +4,14 @@ import type {
   MockInterviewStartPayload,
 } from '../types/workflow'
 import {
+  getMockInterviewSessionApi,
   startMockInterviewApi,
   submitMockInterviewAnswerApi,
   finishMockInterviewApi,
 } from '../services/api'
 
 interface MockInterviewModalProps {
+  lastSession?: string
   isOpen: boolean
   onClose: () => void
   targetCareer: string
@@ -20,6 +22,7 @@ interface MockInterviewModalProps {
 }
 
 export function MockInterviewModal({
+  lastSession,
   isOpen,
   onClose,
   targetCareer,
@@ -216,6 +219,16 @@ export function MockInterviewModal({
           )}
 
           {/* 1. SETUP SCREEN */}
+          {step === 'setup' && lastSession && <section className="tool">
+            <button disabled={isLoading} onClick={async()=>{
+              setErrorMessage(null)
+              setIsLoading(true)
+              const response=await getMockInterviewSessionApi(lastSession)
+              setIsLoading(false)
+              if(response.data?.final_feedback){setSession(response.data);setStep('report')}
+              else setErrorMessage('Previous report unavailable. Start another round.')
+            }}>Open previous report</button>
+          </section>}
           {step === 'setup' && (
             <div>
               <div style={{ textAlign: 'center', padding: '20px 0 10px' }}>

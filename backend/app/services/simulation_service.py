@@ -1,5 +1,5 @@
 from typing import List, Dict, Any, Optional
-from sqlalchemy.orm import Session
+from app.database import Session
 from app.schemas.career import SkillGapRequest
 from app.schemas.simulation import (
     CareerSimulationRequest,
@@ -8,7 +8,6 @@ from app.schemas.simulation import (
 )
 from app.services.eligibility_rules import evaluate_eligibility
 from app.services.skill_gap_service import analyze_skill_gap
-from app.models.profile import StudentProfileModel
 
 
 class CareerSimulationService:
@@ -26,9 +25,7 @@ class CareerSimulationService:
         if request.profile_id and db:
             try:
                 profile_record = (
-                    db.query(StudentProfileModel)
-                    .filter(StudentProfileModel.id == request.profile_id)
-                    .first()
+                    db.profile(request.profile_id)
                 )
                 if profile_record:
                     education = profile_record.education or education

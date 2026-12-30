@@ -1,6 +1,5 @@
 from typing import Optional
-from sqlalchemy.orm import Session
-from app.models.profile import StudentProfileModel
+from app.database import Session
 from app.schemas.roadmap import (
     RoadmapGenerateRequest,
     RoadmapGenerateResponse,
@@ -22,9 +21,7 @@ class RoadmapService:
     ) -> RoadmapGenerateResponse:
         # If profile_id is provided and db is available, load or merge student profile
         if request.profile_id and db:
-            profile_record = db.query(StudentProfileModel).filter(
-                StudentProfileModel.id == request.profile_id
-            ).first()
+            profile_record = db.profile(request.profile_id)
 
             if profile_record:
                 request = RoadmapGenerateRequest(
@@ -55,9 +52,7 @@ class RoadmapService:
     ) -> RoadmapReplanResponse:
         # Enrich current_profile if profile_id is provided
         if request.profile_id and db and not request.current_profile:
-            profile_record = db.query(StudentProfileModel).filter(
-                StudentProfileModel.id == request.profile_id
-            ).first()
+            profile_record = db.profile(request.profile_id)
 
             if profile_record:
                 request = RoadmapReplanRequest(

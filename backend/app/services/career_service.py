@@ -1,6 +1,5 @@
 from typing import Optional
-from sqlalchemy.orm import Session
-from app.models.profile import StudentProfileModel
+from app.database import Session
 from app.schemas.career import CareerDiscoveryRequest, CareerDiscoveryResponse, FullCareerAnalysisResponse
 from app.agents.career_discovery_agent import GeminiCareerAIProvider, AIProviderInterface
 
@@ -13,9 +12,7 @@ class CareerDiscoveryService:
         self, request: CareerDiscoveryRequest, db: Optional[Session] = None
     ) -> CareerDiscoveryRequest:
         if request.profile_id and db:
-            profile_record = db.query(StudentProfileModel).filter(
-                StudentProfileModel.id == request.profile_id
-            ).first()
+            profile_record = db.profile(request.profile_id)
 
             if profile_record:
                 return CareerDiscoveryRequest(

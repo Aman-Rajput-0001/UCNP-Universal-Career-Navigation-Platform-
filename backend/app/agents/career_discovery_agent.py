@@ -1,3 +1,4 @@
+from app.agents.provider_status import generate,local_result
 import os
 from typing import Protocol, List
 from dotenv import load_dotenv
@@ -39,18 +40,16 @@ class GeminiCareerAIProvider:
 
     def __init__(self, api_key: str | None = None, model: str | None = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
     async def discover_careers(self, profile: CareerDiscoveryRequest) -> CareerDiscoveryResponse:
         if not self.api_key:
             # If API key is not configured, fallback gracefully to structured deterministic rule-based response
-            return self._fallback_discovery(profile, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_discovery(profile, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             system_instruction = (
                 "You are an expert, realistic AI Career Navigation advisor.\n"
@@ -79,7 +78,7 @@ class GeminiCareerAIProvider:
                 "Provide career recommendations that balance realistic feasibility, skill-based entry, and clear eligibility limitations."
             )
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
@@ -99,7 +98,7 @@ class GeminiCareerAIProvider:
             return CareerDiscoveryResponse.model_validate(data)
 
         except Exception as e:
-            return self._fallback_discovery(profile, reason=f"Gemini execution error: {str(e)}")
+            return local_result(self._fallback_discovery(profile, reason=f"Gemini execution error: {type(e).__name__}"))
 
     def _fallback_discovery(self, profile: CareerDiscoveryRequest, reason: str) -> CareerDiscoveryResponse:
         """
@@ -217,13 +216,11 @@ class GeminiCareerAIProvider:
         12. career_growth
         """
         if not self.api_key:
-            return self._fallback_orchestrated_analysis(profile, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_orchestrated_analysis(profile, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             system_instruction = (
                 "You are an elite, comprehensive AI Career Navigation Orchestrator.\n"
@@ -232,7 +229,7 @@ class GeminiCareerAIProvider:
                 "CRITICAL REQUIREMENTS:\n"
                 "1. Provide realistic career options with eligibility levels ('direct', 'additional_requirements', or 'restricted').\n"
                 "2. Provide a detailed skill gap analysis for the top recommended career.\n"
-                "3. Provide the single best recommended_career_goal title.\n"
+                "3. If the stated goal is a specific role, use that exact title for recommended_career_goal and the first career option. For multiple goals choose the closest fit. Include 3 distinct career options.\n"
                 "4. Provide 4-6 roadmap milestone phases (e.g. 'Foundations', 'Core Development', 'Portfolio Projects', 'Certification & Job Readiness').\n"
                 "5. Provide actionable modular learning_steps with resources, duration, and practice drills.\n"
                 "6. Provide proof-of-work project blueprints with technologies and portfolio value.\n"
@@ -241,7 +238,7 @@ class GeminiCareerAIProvider:
                 "9. Provide ATS resume guidance with headline, summary, top keywords, and action bullet points.\n"
                 "10. Provide interview preparation with technical questions, behavioral STAR questions, and tips.\n"
                 "11. Provide entry-level job titles, responsibilities, and realistic salary benchmarks.\n"
-                "12. Provide a 4-5 stage career growth ladder from entry to leadership/architect.\n"
+                "12. Provide a 4-5 stage career growth ladder. Provide three concise questions per category, 2 projects, 2 credentials and 3 learning modules. Include concrete tasks for each milestone.\n"
                 "Output MUST conform strictly to the JSON schema."
             )
 
@@ -260,7 +257,7 @@ class GeminiCareerAIProvider:
                 "Ensure every section is grounded, realistic, and mutually aligned with the recommended career goal."
             )
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
@@ -271,15 +268,14 @@ class GeminiCareerAIProvider:
                 ),
             )
 
-            if response.parsed:
-                return response.parsed  # type: ignore
-
-            import json
-            data = json.loads(response.text)
-            return FullCareerAnalysisResponse.model_validate(data)
+            result=FullCareerAnalysisResponse.model_validate_json(response.text)
+            if not all([result.career_options,result.roadmap,result.learning_steps,result.projects,
+                        result.career_growth,result.entry_level_jobs,result.interview_preparation.technical_questions]):
+                raise ValueError('Missing career sections')
+            return result
 
         except Exception as e:
-            return self._fallback_orchestrated_analysis(profile, reason=f"Gemini execution error: {str(e)}")
+            return local_result(self._fallback_orchestrated_analysis(profile, reason=f"Gemini execution error: {type(e).__name__}"))
 
     def _fallback_orchestrated_analysis(
         self, profile: CareerDiscoveryRequest, reason: str

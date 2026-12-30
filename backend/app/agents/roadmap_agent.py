@@ -1,3 +1,4 @@
+from app.agents.provider_status import generate,local_result
 import os
 import json
 from typing import Protocol, List, Optional
@@ -30,17 +31,15 @@ class GeminiRoadmapAIProvider:
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
     async def generate_roadmap(self, request: RoadmapGenerateRequest) -> RoadmapGenerateResponse:
         if not self.api_key:
-            return self._fallback_generate_roadmap(request, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_generate_roadmap(request, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             profile = request.profile
             student_skills = profile.skills if profile else []
@@ -76,7 +75,7 @@ class GeminiRoadmapAIProvider:
                 "Provide a complete roadmap with between 5 and 7 tactical steps spanning learning, projects, portfolio, interview prep, and job applications."
             )
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
@@ -94,7 +93,7 @@ class GeminiRoadmapAIProvider:
             return RoadmapGenerateResponse.model_validate(data)
 
         except Exception as e:
-            return self._fallback_generate_roadmap(request, reason=f"Gemini execution error: {str(e)}")
+            return local_result(self._fallback_generate_roadmap(request, reason=f"Gemini execution error: {type(e).__name__}"))
 
     def _fallback_generate_roadmap(self, request: RoadmapGenerateRequest, reason: str) -> RoadmapGenerateResponse:
         """
@@ -282,13 +281,11 @@ class GeminiRoadmapAIProvider:
         completed_steps = [s for s in request.current_roadmap if s.id in completed_ids]
 
         if not self.api_key:
-            return self._fallback_replan_roadmap(request, completed_steps, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_replan_roadmap(request, completed_steps, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             target_career = (
                 request.new_information.target_career
@@ -336,7 +333,7 @@ class GeminiRoadmapAIProvider:
                 summary: str
                 remaining_steps: List[RoadmapStep]
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
@@ -362,7 +359,7 @@ class GeminiRoadmapAIProvider:
             )
 
         except Exception as e:
-            return self._fallback_replan_roadmap(request, completed_steps, reason=f"Gemini execution error: {str(e)}")
+            return local_result(self._fallback_replan_roadmap(request, completed_steps, reason=f"Gemini execution error: {type(e).__name__}"))
 
     def _fallback_replan_roadmap(
         self,

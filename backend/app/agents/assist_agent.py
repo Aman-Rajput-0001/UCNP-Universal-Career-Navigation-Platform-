@@ -1,3 +1,4 @@
+from app.agents.provider_status import generate,local_result
 import os
 import json
 from typing import Protocol, List, Optional
@@ -9,6 +10,11 @@ from app.schemas.assist import (
 )
 
 load_dotenv()
+
+
+class StructuredGuidance(ContextualAssistResponse):
+    practice: List[str]
+    project: ProjectItem
 
 
 class AssistAIProviderInterface(Protocol):
@@ -27,19 +33,17 @@ class GeminiAssistAIProvider:
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
     async def get_contextual_assistance(
         self, request: ContextualAssistRequest
     ) -> ContextualAssistResponse:
         if not self.api_key:
-            return self._fallback_assist(request, reason="GEMINI_API_KEY not configured")
+            return local_result(self._fallback_assist(request, reason="GEMINI_API_KEY not configured"))
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
 
             profile = request.student_profile
             student_skills = profile.skills if profile else []
@@ -94,38 +98,21 @@ class GeminiAssistAIProvider:
                 f"Question: What should I do next for this node?"
             )
 
-            response = client.models.generate_content(
+            response = await generate(self.api_key,
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     response_mime_type="application/json",
+                    response_schema=StructuredGuidance,
                     temperature=0.3,
                 ),
             )
 
-            if response.text:
-                data = json.loads(response.text)
-                return ContextualAssistResponse(
-                    next_action=data.get("next_action", "Proceed with guided practice for this node."),
-                    explanation=data.get("explanation", f"Mastering {node.title} is essential for {request.target_career}."),
-                    practice=data.get("practice", ["Practice foundational exercises", "Build test implementations"]),
-                    project=data.get("project", {
-                        "title": f"{node.title} Hands-on Build",
-                        "description": f"Build an applied project demonstrating proficiency in {node.title}.",
-                        "deliverable": "GitHub repository with documentation"
-                    }),
-                    interview_questions=data.get("interview_questions", [
-                        f"How do you implement {node.title} in a production environment?",
-                        f"What are key performance considerations when working with {node.title}?"
-                    ]),
-                    next_milestone=data.get("next_milestone", f"Complete exercises and publish project deliverable for {node.title}.")
-                )
-
-            return self._fallback_assist(request, reason="Empty LLM response")
+            return StructuredGuidance.model_validate_json(response.text)
 
         except Exception as e:
-            return self._fallback_assist(request, reason=f"Gemini API error: {str(e)}")
+            return local_result(self._fallback_assist(request, reason=f"Gemini API error: {type(e).__name__}"))
 
     def _fallback_assist(
         self, request: ContextualAssistRequest, reason: str = ""

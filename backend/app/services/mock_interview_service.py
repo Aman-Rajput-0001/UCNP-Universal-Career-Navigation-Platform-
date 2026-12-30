@@ -2,8 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Dict, Optional
 import logging
-from sqlalchemy.orm import Session
-from app.models.mock_interview import MockInterviewSessionModel
+from app.database import Session
 from app.schemas.interview import QuestionItem
 from app.schemas.mock_interview import (
     MockInterviewStartRequest,
@@ -16,10 +15,6 @@ from app.schemas.mock_interview import (
 from app.agents.mock_interview_agent import GeminiMockInterviewAIProvider, MockInterviewAIProviderInterface
 
 logger = logging.getLogger("uvicorn.error")
-
-# High-availability in-memory session cache
-_in_memory_mock_sessions: Dict[str, dict] = {}
-
 
 class MockInterviewService:
     def __init__(self, ai_provider: Optional[MockInterviewAIProviderInterface] = None):
@@ -50,10 +45,10 @@ class MockInterviewService:
             for idx, q in enumerate(questions)
         ]
 
-        questions_dict_list = [q.dict() for q in questions]
-        turns_dict_list = [t.dict() for t in turns]
+        questions_dict_list = [q.model_dump(mode='json') for q in questions]
+        turns_dict_list = [t.model_dump(mode='json') for t in turns]
 
-        # 1. Save to in-memory store
+        # Save a private session
         session_data = {
             "session_id": session_id,
             "profile_id": request.profile_id,
@@ -67,28 +62,7 @@ class MockInterviewService:
             "created_at": datetime.utcnow().isoformat(),
             "updated_at": datetime.utcnow().isoformat(),
         }
-        _in_memory_mock_sessions[session_id] = session_data
-
-        # 2. Persist to PostgreSQL database if available
-        if db:
-            try:
-                record = MockInterviewSessionModel(
-                    session_id=session_id,
-                    profile_id=request.profile_id,
-                    career_name=career,
-                    status="in_progress",
-                    current_question_index=0,
-                    total_questions=total_questions,
-                    questions=questions_dict_list,
-                    turns=turns_dict_list,
-                    final_feedback=None,
-                )
-                db.add(record)
-                db.commit()
-                logger.info(f"Mock interview session {session_id} persisted to database")
-            except Exception as e:
-                db.rollback()
-                logger.warning(f"Database persist warning for mock interview {session_id}: {e}")
+        self._save_raw_session(session_id,session_data,db)
 
         first_question = questions[0] if questions else None
 
@@ -144,7 +118,7 @@ class MockInterviewService:
         # Advance index if within range
         next_idx = curr_idx + 1
         session_data["current_question_index"] = next_idx
-        session_data["turns"] = [t.dict() for t in turns]
+        session_data["turns"] = [t.model_dump(mode='json') for t in turns]
         session_data["updated_at"] = datetime.utcnow().isoformat()
 
         # Update DB and memory
@@ -182,7 +156,7 @@ class MockInterviewService:
         final_feedback = await self.ai_provider.synthesize_final_feedback(career, turns)
 
         session_data["status"] = "completed"
-        session_data["final_feedback"] = final_feedback.dict()
+        session_data["final_feedback"] = final_feedback.model_dump(mode='json')
         session_data["updated_at"] = datetime.utcnow().isoformat()
 
         self._save_raw_session(session_id, session_data, db)
@@ -229,65 +203,8 @@ class MockInterviewService:
             final_feedback=final_fb,
         )
 
-    def _get_raw_session(self, session_id: str, db: Optional[Session]) -> Optional[dict]:
-        # 1. Try DB
-        if db:
-            try:
-                record = (
-                    db.query(MockInterviewSessionModel)
-                    .filter(MockInterviewSessionModel.session_id == session_id)
-                    .first()
-                )
-                if record:
-                    return {
-                        "session_id": record.session_id,
-                        "profile_id": record.profile_id,
-                        "career_name": record.career_name,
-                        "status": record.status,
-                        "current_question_index": record.current_question_index,
-                        "total_questions": record.total_questions,
-                        "questions": record.questions or [],
-                        "turns": record.turns or [],
-                        "final_feedback": record.final_feedback,
-                    }
-            except Exception as e:
-                logger.warning(f"DB read error for mock interview {session_id}: {e}")
+    def _get_raw_session(self,session_id,db):
+        return db.get('Interview',session_id)
 
-        # 2. Try Memory
-        return _in_memory_mock_sessions.get(session_id)
-
-    def _save_raw_session(self, session_id: str, data: dict, db: Optional[Session]) -> None:
-        _in_memory_mock_sessions[session_id] = data
-
-        if db:
-            try:
-                record = (
-                    db.query(MockInterviewSessionModel)
-                    .filter(MockInterviewSessionModel.session_id == session_id)
-                    .first()
-                )
-                if record:
-                    record.status = data.get("status", "in_progress")
-                    record.current_question_index = data.get("current_question_index", 0)
-                    record.turns = data.get("turns", [])
-                    record.final_feedback = data.get("final_feedback")
-                    record.updated_at = datetime.utcnow()
-                    db.commit()
-                else:
-                    record = MockInterviewSessionModel(
-                        session_id=session_id,
-                        profile_id=data.get("profile_id"),
-                        career_name=data.get("career_name", ""),
-                        status=data.get("status", "in_progress"),
-                        current_question_index=data.get("current_question_index", 0),
-                        total_questions=data.get("total_questions", 4),
-                        questions=data.get("questions", []),
-                        turns=data.get("turns", []),
-                        final_feedback=data.get("final_feedback"),
-                    )
-                    db.add(record)
-                    db.commit()
-            except Exception as e:
-                db.rollback()
-                logger.warning(f"DB update error for mock interview {session_id}: {e}")
-
+    def _save_raw_session(self,session_id,data,db):
+        db.put('Interview',session_id,data)

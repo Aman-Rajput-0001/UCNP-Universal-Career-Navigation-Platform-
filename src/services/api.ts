@@ -1,3 +1,17 @@
+let activeAccount=''
+export function setActiveAccount(id:string){activeAccount=id}
+
+export async function client(url:string,init:RequestInit={}){
+  const headers=new Headers(init.headers)
+  headers.set('X-UCNP','1')
+  if(activeAccount)headers.set('X-UCNP-Account',activeAccount)
+  const response=await window.fetch(url,{...init,headers,credentials:'include'})
+  const provider=response.headers.get('X-UCNP-Source')
+  if(provider)window.dispatchEvent(new CustomEvent('provider',{detail:provider}))
+  if(response.status===401&&!url.includes('/auth/'))window.dispatchEvent(new Event('expired'))
+  return response
+}
+
 import type {
   StudentProfileForm,
   StudentProfileResponse,
@@ -38,6 +52,8 @@ import type {
 } from '../types/workflow'
 
 export interface HealthStatusResponse {
+  storage?: string
+  ai?: string
   status: string
   service: string
 }
@@ -57,11 +73,7 @@ export interface CareerDiscoveryPayload {
 }
 
 // In production on Vercel, requests to /api route directly to the serverless function if VITE_API_BASE_URL is not set
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
-  (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1'
-    ? ''
-    : 'http://127.0.0.1:8000')
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
 
 /**
  * Checks backend health endpoint
@@ -75,7 +87,7 @@ export async function checkBackendHealth(): Promise<{
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 4000)
 
-    const response = await fetch(`${API_BASE_URL}/api/health`, {
+    const response = await client(`${API_BASE_URL}/api/health`, {
       method: 'GET',
       headers: {
         'Accept': 'application/json',
@@ -117,7 +129,7 @@ export async function submitStudentProfile(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/profile`, {
+    const response = await client(`${API_BASE_URL}/api/profile`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -169,7 +181,7 @@ export async function discoverCareersApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/career/discover`, {
+    const response = await client(`${API_BASE_URL}/api/career/discover`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -221,7 +233,7 @@ export async function orchestrateCareerAnalysisApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/career/orchestrate`, {
+    const response = await client(`${API_BASE_URL}/api/career/orchestrate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -274,7 +286,7 @@ export async function checkEligibilityApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/career/eligibility`, {
+    const response = await client(`${API_BASE_URL}/api/career/eligibility`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -326,7 +338,7 @@ export async function analyzeSkillGapApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/career/skill-gap`, {
+    const response = await client(`${API_BASE_URL}/api/career/skill-gap`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -378,7 +390,7 @@ export async function generateRoadmapApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/roadmap/generate`, {
+    const response = await client(`${API_BASE_URL}/api/roadmap/generate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -430,7 +442,7 @@ export async function replanRoadmapApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/roadmap/replan`, {
+    const response = await client(`${API_BASE_URL}/api/roadmap/replan`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -482,7 +494,7 @@ export async function fetchLearningRecommendationsApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/recommendation/learning`, {
+    const response = await client(`${API_BASE_URL}/api/recommendation/learning`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -534,7 +546,7 @@ export async function fetchProjectRecommendationsApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/recommendation/projects`, {
+    const response = await client(`${API_BASE_URL}/api/recommendation/projects`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -586,7 +598,7 @@ export async function fetchCareerPathwayApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/career/pathway`, {
+    const response = await client(`${API_BASE_URL}/api/career/pathway`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -639,7 +651,7 @@ export async function fetchCareerGrowthApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/career/growth`, {
+    const response = await client(`${API_BASE_URL}/api/career/growth`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -690,7 +702,7 @@ export async function updateRoadmapProgressApi(payload: ProgressUpdatePayload): 
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/progress`, {
+    const response = await client(`${API_BASE_URL}/api/progress`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -741,7 +753,7 @@ export async function fetchRoadmapProgressApi(roadmapId: string): Promise<{
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/progress/${encodeURIComponent(roadmapId)}`, {
+    const response = await client(`${API_BASE_URL}/api/progress/${encodeURIComponent(roadmapId)}`, {
       method: 'GET',
       headers: {
         'Accept': 'application/json',
@@ -790,7 +802,7 @@ export async function simulateCareerApi(payload: CareerSimulationRequest): Promi
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/career/simulate`, {
+    const response = await client(`${API_BASE_URL}/api/career/simulate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -841,7 +853,7 @@ export async function fetchContextualAssistApi(payload: ContextualAssistPayload)
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/contextual-assist`, {
+    const response = await client(`${API_BASE_URL}/api/contextual-assist`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -892,7 +904,7 @@ export async function generateInterviewQuestionsApi(payload: InterviewGeneratePa
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/interview/generate`, {
+    const response = await client(`${API_BASE_URL}/api/interview/generate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -943,7 +955,7 @@ export async function evaluateInterviewAnswerApi(payload: InterviewAnswerPayload
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/interview/evaluate`, {
+    const response = await client(`${API_BASE_URL}/api/interview/evaluate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -994,7 +1006,7 @@ export async function startMockInterviewApi(payload: MockInterviewStartPayload):
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/mock-interview/start`, {
+    const response = await client(`${API_BASE_URL}/api/mock-interview/start`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1045,7 +1057,7 @@ export async function submitMockInterviewAnswerApi(payload: MockInterviewSubmitA
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/mock-interview/answer`, {
+    const response = await client(`${API_BASE_URL}/api/mock-interview/answer`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1096,7 +1108,7 @@ export async function finishMockInterviewApi(payload: MockInterviewFinishPayload
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/mock-interview/finish`, {
+    const response = await client(`${API_BASE_URL}/api/mock-interview/finish`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1147,7 +1159,7 @@ export async function getMockInterviewSessionApi(sessionId: string): Promise<{
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/mock-interview/${sessionId}`, {
+    const response = await client(`${API_BASE_URL}/api/mock-interview/${sessionId}`, {
       method: 'GET',
       headers: {
         'Accept': 'application/json',
@@ -1198,7 +1210,7 @@ export async function fetchMarketTrendsApi(
   error?: string
 }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/market/trends`, {
+    const response = await client(`${API_BASE_URL}/api/market/trends`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

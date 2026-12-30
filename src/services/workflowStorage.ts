@@ -1,7 +1,7 @@
 import type { Node, Edge } from '@xyflow/react'
 import type { SerializedWorkflow, WorkflowNodeData } from '../types/workflow'
 
-const LOCAL_STORAGE_WORKFLOW_KEY = 'career_navigator_workflow_v1'
+import {API_BASE_URL,client} from './api'
 
 /**
  * Serializes workflow nodes and edges into a JSON-serializable structure.
@@ -59,33 +59,21 @@ export function loadWorkflow<TData extends Record<string, unknown> = WorkflowNod
   }
 }
 
-/**
- * Saves workflow to browser localStorage.
- */
-export function saveWorkflowToLocalStorage<TData extends Record<string, unknown> = WorkflowNodeData>(
-  nodes: Node<TData>[],
-  edges: Edge[],
-  storageKey = LOCAL_STORAGE_WORKFLOW_KEY
-): SerializedWorkflow<TData> {
-  const serialized = serializeWorkflow(nodes, edges)
-  localStorage.setItem(storageKey, JSON.stringify(serialized))
-  return serialized
+let queue=Promise.resolve()
+export function writeWorkflow(nodes:Node<WorkflowNodeData>[],edges:Edge[]){
+  const body=JSON.stringify(serializeWorkflow(nodes,edges))
+  const result=queue.then(async()=>{
+    const response=await client(API_BASE_URL+'/api/workflow',{method:'PUT',headers:{'Content-Type':'application/json'},body})
+    if(!response.ok)throw Error('Could not save workflow')
+  })
+  queue=result.catch(()=>{})
+  return result
 }
 
-/**
- * Loads workflow from browser localStorage. Returns null if none stored.
- */
-export function loadWorkflowFromLocalStorage<TData extends Record<string, unknown> = WorkflowNodeData>(
-  storageKey = LOCAL_STORAGE_WORKFLOW_KEY
-): SerializedWorkflow<TData> | null {
-  const raw = localStorage.getItem(storageKey)
-  if (!raw) return null
-
-  try {
-    return loadWorkflow<TData>(raw)
-  } catch (error) {
-    console.error('Failed to parse workflow from localStorage:', error)
-    return null
-  }
+export async function readWorkflow(){
+  await queue
+  const response=await client(API_BASE_URL+'/api/workflow')
+  if(!response.ok)throw Error('Could not read workflow')
+  const data=await response.json()
+  return data?loadWorkflow<WorkflowNodeData>(data):null
 }
-
