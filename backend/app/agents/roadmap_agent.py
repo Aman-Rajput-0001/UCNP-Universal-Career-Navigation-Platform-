@@ -3,6 +3,7 @@ import os
 import json
 from typing import Protocol, List, Optional
 from dotenv import load_dotenv
+from pydantic import BaseModel
 from app.schemas.roadmap import (
     RoadmapGenerateRequest,
     RoadmapGenerateResponse,
@@ -323,7 +324,7 @@ class GeminiRoadmapAIProvider:
                 f"- All Current & Newly Acquired Skills: {', '.join(all_known_skills) if all_known_skills else 'None'}\n"
                 f"- Updated Weekly Available Time: {time_avail}\n"
                 f"- Additional Changes/Notes: {request.new_information.additional_notes if request.new_information else 'None'}\n\n"
-                "Generate the remaining roadmap steps needed to reach the target role."
+                "Generate up to five concise remaining roadmap steps needed to reach the target role."
             )
 
             # We query for remaining steps schema
@@ -348,6 +349,14 @@ class GeminiRoadmapAIProvider:
             remaining_steps: List[RoadmapStep] = [
                 RoadmapStep.model_validate(step) for step in draft_data.get("remaining_steps", [])
             ]
+
+            previous = completed_steps[-1].id if completed_steps else None
+            for index, step in enumerate(remaining_steps, 1):
+                step.id = f"remaining-{index}"
+                while step.id in completed_ids:
+                    step.id += "-next"
+                step.prerequisites = [previous] if previous else []
+                previous = step.id
 
             return RoadmapReplanResponse(
                 career_name=draft_data.get("career_name", target_career),

@@ -51,7 +51,7 @@ class GeminiInterviewAIProvider:
             profile = request.student_profile
             edu = profile.education if profile else "Skill-first"
             skills_str = ", ".join(request.skills) if request.skills else "Core programming & data skills"
-            projects_str = ", ".join(request.projects) if request.projects else "Full-stack & data showcase projects"
+            projects_str = ", ".join(request.projects) if request.projects else "No project supplied"
             roadmap_str = ", ".join(request.roadmap) if request.roadmap else "Step-by-step career path"
 
             system_instruction = (
@@ -63,14 +63,20 @@ class GeminiInterviewAIProvider:
                 "3. Behavioral questions must use the STAR framework (Situation, Task, Action, Result).\n"
                 "4. Project questions must interrogate the candidate's stated projects (architecture, decisions, bottlenecks).\n"
                 "5. Career-specific questions must test domain nuances and business context for this exact job role.\n"
-                "6. Return strict JSON with:\n"
-                "   - career_name (string)\n"
-                "   - summary (string overview)\n"
-                "   - technical_questions: list of objects {id, category: 'technical', question, context_or_tip, difficulty, expected_topics}\n"
-                "   - behavioral_questions: list of objects {id, category: 'behavioral', question, context_or_tip, difficulty, expected_topics}\n"
-                "   - project_questions: list of objects {id, category: 'project', question, context_or_tip, difficulty, expected_topics}\n"
-                "   - career_specific_questions: list of objects {id, category: 'career_specific', question, context_or_tip, difficulty, expected_topics}"
+                "6. Use exactly three concise questions per category, each under 22 words. "
+                "Give one short hint for each and a one-sentence summary. Use hypothetical projects when none provided."
             )
+            from pydantic import BaseModel
+            class DraftQuestion(BaseModel):
+                question: str
+                hint: str
+
+            class DraftSuite(BaseModel):
+                summary: str
+                technical: list[DraftQuestion]
+                behavioral: list[DraftQuestion]
+                project: list[DraftQuestion]
+                career_specific: list[DraftQuestion]
 
             prompt = (
                 f"Candidate Target Career: '{request.target_career}'\n"
@@ -78,7 +84,7 @@ class GeminiInterviewAIProvider:
                 f"Candidate Skills: {skills_str}\n"
                 f"Candidate Projects: {projects_str}\n"
                 f"Roadmap Milestones: {roadmap_str}\n\n"
-                "Generate 3-4 high-yield questions for each category: Technical, Behavioral, Project, and Career-Specific."
+                "Generate 3 high-yield questions for each category: Technical, Behavioral, Project, and Career-Specific."
             )
 
             response = await generate(self.api_key,
@@ -87,22 +93,20 @@ class GeminiInterviewAIProvider:
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     response_mime_type="application/json",
-                    response_schema=InterviewGenerateResponse,
+                    response_schema=DraftSuite,
                     temperature=0.3,
                 ),
             )
 
             if response.text:
                 data = json.loads(response.text)
-                tech = [QuestionItem(**q) for q in data.get("technical_questions", [])]
-                beh = [QuestionItem(**q) for q in data.get("behavioral_questions", [])]
-                proj = [QuestionItem(**q) for q in data.get("project_questions", [])]
-                role = [QuestionItem(**q) for q in data.get("career_specific_questions", [])]
+                def group(category):
+                    return [QuestionItem(id=f'{category}-{i}', category=category,
+                                         question=q['question'], context_or_tip=q['hint'])
+                            for i,q in enumerate(data[category],1) if q['question'].strip()]
+                tech,beh,proj,role = map(group, ('technical','behavioral','project','career_specific'))
                 if not all([tech,beh,proj,role]):
                     raise ValueError('Incomplete interview groups')
-                for prefix,items in [('tech',tech),('behavior',beh),('project',proj),('role',role)]:
-                    for index,question in enumerate(items,1):
-                        question.id=f'{prefix}-{index}'
                 total = len(tech) + len(beh) + len(proj) + len(role)
 
                 return InterviewGenerateResponse(

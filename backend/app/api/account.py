@@ -1,3 +1,4 @@
+import json
 import hashlib
 import hmac
 import secrets
@@ -6,7 +7,7 @@ import time
 from uuid import uuid4
 from fastapi import APIRouter,Depends,HTTPException,Request,Response
 from pydantic import BaseModel,Field
-from app.database import get_db,record,Session,COOKIE,sessions,session_key,lock
+from app.database import get_db,record,Session,COOKIE,sessions,session_key,lock,cloud,connection,cloud_session
 
 router=APIRouter()
 attempts={}
@@ -40,13 +41,18 @@ def start(request,response,user):
     now=time.time()
     token=secrets.token_urlsafe(32)
     public={k:user[k] for k in ['name','email','id']}
-    with lock:
-        for key in list(sessions):
-            if sessions[key]['until']<=now:
-                sessions.pop(key,None)
-        sessions.pop(session_key(request),None)
-        sessions[hashlib.sha256(token.encode()).hexdigest()]={**public,'until':now+43200}
-    response.set_cookie(COOKIE,token,httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=43200)
+    if cloud:
+        payload=json.dumps(dict(type='ucnp-session',id=user['id'],nonce=token))
+        token=connection()[1].encrypt(payload.encode()).decode()
+        record('Session',user['id'],hashlib.sha256(token.encode()).hexdigest(),{**public,'until':now+43200})
+    else:
+        with lock:
+            for key in list(sessions):
+                if sessions[key]['until']<=now:
+                    sessions.pop(key,None)
+            sessions.pop(session_key(request),None)
+            sessions[hashlib.sha256(token.encode()).hexdigest()]={**public,'until':now+43200}
+    response.set_cookie(COOKIE,token,httponly=True,samesite='strict',secure=cloud or request.url.scheme=='https',max_age=43200)
     return public
 
 
@@ -73,7 +79,10 @@ def login(data:Credentials,request:Request,response:Response):
 
 @router.post('/auth/logout')
 def logout(request:Request,response:Response):
-    sessions.pop(session_key(request),None)
+    if cloud:
+        cloud_session(request,revoke=True)
+    else:
+        sessions.pop(session_key(request),None)
     response.delete_cookie(COOKIE)
     return {'ok':True}
 

@@ -1,0 +1,10 @@
+.env*
+backend/.env*
+*.local
+backend/*.local
+.venv
+backend/.venv
+**/__pycache__
+node_modules
+dist
+*.log

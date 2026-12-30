@@ -1,5 +1,5 @@
 import { branch, related, changeGoal } from '../services/graph'
-import { useState, useCallback, useMemo, useEffect } from 'react'
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import {
   ReactFlow,
   Controls,
@@ -408,6 +408,7 @@ function completePathway(nodes:Node<WorkflowNodeData>[],edges:Edge[]){
 const initial=completePathway(defaultInitialNodes,defaultInitialEdges)
 
 export function WorkflowCanvas({saved,accountName,logout}:{saved:Awaited<ReturnType<typeof readWorkflow>>,accountName:string,logout:()=>void}) {
+  const generation = useRef(0)
   const [nodes, setNodes] = useState<Node<WorkflowNodeData>[]>(() => {
     return saved ? saved.nodes : initial.nodes
   })
@@ -641,6 +642,7 @@ export function WorkflowCanvas({saved,accountName,logout}:{saved:Awaited<ReturnT
     try {saved=await readWorkflow()}catch{setToastMessage('Load failed. Retry.');return}
     if (saved) {
       setRestored(v=>v+1)
+    generation.current++
       setNodes(saved.nodes)
       setToolsOpen(false)
       setEdges(saved.edges)
@@ -752,6 +754,7 @@ export function WorkflowCanvas({saved,accountName,logout}:{saved:Awaited<ReturnT
     )
     if (!confirmed) return
 
+    generation.current++
     try {await writeWorkflow([],[])}catch{setToastMessage('Clear failed. Workflow retained.');return}
     setNodes([])
     setEdges([])
@@ -1112,6 +1115,7 @@ export function WorkflowCanvas({saved,accountName,logout}:{saved:Awaited<ReturnT
     ]
 
     const path=completePathway(coreNodes,coreEdges)
+    generation.current++
     setNodes(path.nodes)
     setEdges(path.edges)
     setSelectedNodeId(coreNodes[0].id)
@@ -1131,6 +1135,7 @@ export function WorkflowCanvas({saved,accountName,logout}:{saved:Awaited<ReturnT
 
     setToastMessage(`Simulating pathway: "What if I choose ${careerName}?"...`)
 
+    const startedAt = generation.current
     const res = await simulateCareerApi({
       career_name: careerName,
       education: profileData.educationLevel || "Bachelor's Degree",
@@ -1146,6 +1151,7 @@ export function WorkflowCanvas({saved,accountName,logout}:{saved:Awaited<ReturnT
       return
     }
 
+    if (startedAt !== generation.current) return
     const simData = res.data
     const timestamp = Date.now()
 
@@ -1561,7 +1567,7 @@ export function WorkflowCanvas({saved,accountName,logout}:{saved:Awaited<ReturnT
               }}
               onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#1d4ed8')}
               onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#2563eb')}
-              title="Save workflow state to browser local storage"
+              title="Save workflow to your account"
             >
               💾 Save
             </button>

@@ -20,7 +20,8 @@ export function serializeWorkflow<TData extends Record<string, unknown> = Workfl
     data: { ...node.data },
   })) as Node<TData>[]
 
-  const cleanEdges = edges.map((edge) => ({
+  const ids = new Set(cleanNodes.map(n=>n.id))
+  const cleanEdges = edges.filter(e=>ids.has(e.source)&&ids.has(e.target)).map((edge) => ({
     id: edge.id,
     source: edge.source,
     target: edge.target,

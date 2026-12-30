@@ -15,7 +15,7 @@ from fastapi import FastAPI, Depends, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from app.database import get_db,preview,call
+from app.database import get_db,preview,call,cloud
 
 from app.api.account import router as account_router
 from app.api.listings import router as listings_router
@@ -32,7 +32,7 @@ from app.api.mock_interview import router as mock_interview_router
 from app.api.market_trends import router as market_trends_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if not preview:
+    if not preview and not cloud:
         call('GET','A1:C1')
     yield
 
